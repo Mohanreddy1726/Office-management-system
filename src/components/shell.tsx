@@ -7,7 +7,7 @@ import { useRouter, usePathname } from "next/navigation";
 import {
   LayoutDashboard, Users, UserPlus, Building2, CalendarCheck, Fingerprint, CalendarDays, CalendarHeart, Wallet,
   FileText, Mails, Boxes, Bell, BarChart3, Settings, ScrollText, PanelLeftClose,
-  PanelLeftOpen, Menu, Search, Plus, ChevronDown, LogOut, RefreshCcw, UserCog, MapPin,
+  PanelLeftOpen, Search, Plus, ChevronDown, LogOut, RefreshCcw, UserCog, MapPin,
   ShieldCheck, UserCheck, Eye, Undo2, Briefcase, Download,
 } from "lucide-react";
 import { AccountSelectorModal, type AccountOption } from "@/components/account-selector-modal";
@@ -17,7 +17,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "sonner";
@@ -594,7 +593,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { isInstallable, isStandalone, promptInstall } = usePwa();
   const router = useRouter();
   const pathname = usePathname();
-  const [mobileOpen, setMobileOpen] = useState(false);
   const crumbs = BREADCRUMBS[pathname] ?? (pathname.startsWith("/employees/") ? ["People", "Employees", "Profile"] : ["RenDesk", "Workspace"]);
 
   const originalRole = (session?.originalRole || session?.role) as Role;
@@ -641,11 +639,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         </aside>
         <div className={cn("flex min-h-screen w-full min-w-0 flex-col transition-all duration-200", prefs.sidebarCollapsed ? "lg:pl-[72px]" : "lg:pl-[250px]")}>
           <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-background/95 px-4 backdrop-blur">
-            {!isEmployee && (
-              <Button variant="ghost" size="icon" className="h-8 w-8 lg:hidden" onClick={() => setMobileOpen(true)} aria-label="Open navigation">
-                <Menu className="h-4 w-4" />
-              </Button>
-            )}
             <div className="flex items-center gap-2 lg:hidden">
               <RenDeskLogo size={26} />
               <span className="text-sm font-bold tracking-tight text-foreground">
@@ -757,12 +750,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </div>
       <MobileNavBar />
-      <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent side="left" className="w-[260px] border-border bg-sidebar p-0">
-          <SheetTitle className="sr-only">Navigation</SheetTitle>
-          <SidebarContent collapsed={false} mobile onNavigate={() => setMobileOpen(false)} />
-        </SheetContent>
-      </Sheet>
     </TooltipProvider>
   );
 }
