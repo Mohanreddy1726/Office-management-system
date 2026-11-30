@@ -2034,34 +2034,39 @@ function ManualBiometricDialog({
     if (!open) return;
     setDate(defaultDate || todayIso);
     setReason("");
-    if (!empId && eligibleEmployees.length > 0) {
-      const preferred = eligibleEmployees.find((e) => e.id !== uid) || eligibleEmployees[0];
-      setEmpId(preferred.id);
-    }
-  }, [open, defaultDate, todayIso, eligibleEmployees, empId, uid]);
+  }, [open, defaultDate, todayIso]);
+
+  useEffect(() => {
+    if (!open || empId || eligibleEmployees.length === 0) return;
+    const preferred = eligibleEmployees.find((e) => e.id !== uid) || eligibleEmployees[0];
+    setEmpId(preferred.id);
+  }, [open, empId, eligibleEmployees, uid]);
 
   const existingRec = useMemo(
     () => data.attendance.find((a) => a.employeeId === empId && a.date === date),
     [data.attendance, empId, date]
   );
 
+  const existingInStr = existingRec?.checkIn;
+  const existingOutStr = existingRec?.checkOut;
+
   useEffect(() => {
     if (!open) return;
-    if (existingRec?.checkIn && !existingRec?.checkOut) {
+    if (existingInStr && !existingOutStr) {
       setPunchType("checkOut");
     } else {
       setPunchType("checkIn");
     }
-  }, [open, empId, date, existingRec]);
+  }, [open, empId, date, existingInStr, existingOutStr]);
 
   useEffect(() => {
     if (!open) return;
     if (punchType === "checkIn") {
-      setPunchTime(toTimeInputValue(existingRec?.checkIn) || "10:00");
+      setPunchTime(toTimeInputValue(existingInStr) || "10:00");
     } else {
-      setPunchTime(toTimeInputValue(existingRec?.checkOut) || "18:30");
+      setPunchTime(toTimeInputValue(existingOutStr) || "18:30");
     }
-  }, [open, punchType, existingRec]);
+  }, [open, punchType, existingInStr, existingOutStr]);
 
   const timeMins = punchTime ? parseTimeToMinutes(punchTime) : null;
   const existingInMins = existingRec?.checkIn ? parseTimeToMinutes(existingRec.checkIn) : null;
