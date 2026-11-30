@@ -6,7 +6,7 @@ import {
   Users, UserCheck, CalendarCheck2, Plane, ClipboardList, HandCoins, UserPlus, Activity,
   Cake, FileClock, Building2, Plus, Upload, FileText, BadgeCheck, Wallet, CalendarClock,
   Briefcase, Package, Megaphone, Bell, Send, LogOut, CalendarDays, Fingerprint, Clock,
-  Eye, EyeOff, ChevronRight, CheckCircle2, ShieldCheck,
+  Eye, EyeOff, ChevronRight, CheckCircle2, ShieldCheck, AlertTriangle,
 } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { TODAY, CURRENT_PERIOD } from "@/lib/data/seed";
@@ -521,20 +521,81 @@ function nameOf(d: { employees: { id: string; name: string }[] }, id: string) {
 /* ---------- Manager dashboard ---------- */
 
 function ManagerDashboard() {
-  const { data, session, me } = useStore();
+  const { data, session, me, prefs } = useStore();
   const router = useRouter();
-  const team = data.employees.filter((e) => e.managerId === session?.userId);
-  const teamIds = new Set(team.map((t) => t.id));
-  const today = data.attendance.filter((a) => a.date === TODAY && teamIds.has(a.employeeId));
-  const present = today.filter((a) => ["Present", "Late"].includes(a.status)).length;
-  const absent = today.filter((a) => a.status === "Absent").length;
-  const onLeave = today.filter((a) => a.status === "Leave").length;
-  const pendingLeaves = data.leaves.filter(
-    (l) => ["Submitted", "Manager Review"].includes(l.status) && teamIds.has(l.employeeId)
+
+  const realTodayIso = useMemo(() => {
+    try {
+      return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    } catch {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    }
+  }, []);
+
+  const greeting = useMemo(() => {
+    const h = new Date().getHours();
+    if (h < 12) return "Good morning";
+    if (h < 17) return "Good afternoon";
+    return "Good evening";
+  }, []);
+
+  const managerEmp = me();
+  const managerUid = session?.employeeId || session?.userId || managerEmp?.id || "";
+
+  const team = useMemo(
+    () =>
+      data.employees.filter(
+        (e) =>
+          e.managerId === managerUid &&
+          e.status !== "Inactive" &&
+          e.status !== "Resigned" &&
+          (prefs.branch === "All Branches" ? true : e.branch === prefs.branch)
+      ),
+    [data.employees, managerUid, prefs.branch]
   );
-  const pendingCorr = data.corrections.filter(
-    (c) => c.status === "Awaiting Manager" && teamIds.has(c.employeeId)
+  const teamIds = useMemo(() => new Set(team.map((t) => t.id)), [team]);
+
+  const teamToday = useMemo(
+    () => data.attendance.filter((a) => a.date === realTodayIso && teamIds.has(a.employeeId)),
+    [data.attendance, realTodayIso, teamIds]
   );
+
+  const myTodayRec = useMemo(
+    () => data.attendance.find((a) => a.employeeId === managerUid && a.date === realTodayIso),
+    [data.attendance, managerUid, realTodayIso]
+  );
+
+  const present = teamToday.filter((a) => ["Present", "Late"].includes(a.status)).length;
+  const late = teamToday.filter((a) => a.status === "Late").length;
+  const halfDay = teamToday.filter((a) => a.status === "Half Day").length;
+  const absent = teamToday.filter((a) => a.status === "Absent").length;
+  const onLeave = teamToday.filter((a) => a.status === "Leave").length;
+  const missedPunch = teamToday.filter((a) => Boolean(a.exception) || (!a.checkIn && Boolean(a.checkOut)));
+  const notScanned = Math.max(0, team.length - teamToday.length);
+
+  const pendingLeaves = useMemo(
+    () =>
+      data.leaves.filter(
+        (l) => ["Submitted", "Manager Review"].includes(l.status) && teamIds.has(l.employeeId)
+      ),
+    [data.leaves, teamIds]
+  );
+  const pendingCorr = useMemo(
+    () =>
+      data.corrections.filter(
+        (c) => c.status === "Awaiting Manager" && teamIds.has(c.employeeId)
+      ),
+    [data.corrections, teamIds]
+  );
+  const pendingAttConfirm = useMemo(
+    () =>
+      data.attendance.filter(
+        (a) => a.confirmation === "Awaiting Manager" && teamIds.has(a.employeeId)
+      ),
+    [data.attendance, teamIds]
+  );
+  const totalPending = pendingLeaves.length + pendingCorr.length + pendingAttConfirm.length;
 
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -562,95 +623,408 @@ function ManagerDashboard() {
     });
   }, [data.attendance, teamIds]);
 
-  const upcoming = data.leaves
-    .filter(
-      (l) =>
-        ["Approved", "Manager Review", "HR Review", "Submitted"].includes(l.status) &&
-        teamIds.has(l.employeeId) &&
-        l.startDate >= TODAY
-    )
-    .slice(0, 6);
-  const goals = data.goals.filter((g) => teamIds.has(g.employeeId));
-  const managerName = me()?.name || "Manager";
+  const upcomingLeaves = useMemo(
+    () =>
+      data.leaves
+        .filter(
+          (l) =>
+            ["Approved", "Manager Review", "HR Review", "Submitted"].includes(l.status) &&
+            teamIds.has(l.employeeId) &&
+            l.startDate >= realTodayIso
+        )
+        .sort((a, b) => a.startDate.localeCompare(b.startDate))
+        .slice(0, 6),
+    [data.leaves, teamIds, realTodayIso]
+  );
+
+  const teamRosterToday = useMemo(() => {
+    const recMap = new Map(teamToday.map((r) => [r.employeeId, r]));
+    return team
+      .map((member) => ({ member, rec: recMap.get(member.id) }))
+      .sort((a, b) => {
+        const score = (rec?: (typeof teamToday)[number]) => {
+          if (rec?.exception || (rec && !rec.checkIn && rec.checkOut)) return 0;
+          if (!rec) return 1;
+          if (rec.status === "Half Day" || rec.status === "Late") return 2;
+          if (rec.status === "Present") return 3;
+          return 4;
+        };
+        return score(a.rec) - score(b.rec) || a.member.name.localeCompare(b.member.name);
+      });
+  }, [team, teamToday]);
+
+  const visibleAnnouncements = useMemo(() => {
+    const myBranch = (managerEmp?.branch || session?.branch || "").toLowerCase();
+    const myDept = (managerEmp?.department || "").toLowerCase();
+    return data.announcements
+      .filter((ann) => {
+        const aud = (ann.audience || "All Employees").toLowerCase().trim();
+        if (!aud || aud === "all employees" || aud === "all" || aud === "managers only") return true;
+        const scope = (ann.scope || "").toLowerCase().trim();
+        if (aud.includes("branch")) return !scope || myBranch.includes(scope) || scope.includes(myBranch);
+        if (aud.includes("dept") || aud.includes("department")) return !scope || myDept.includes(scope) || scope.includes(myDept);
+        return true;
+      })
+      .slice(0, 4);
+  }, [data.announcements, managerEmp, session]);
+
+  const unreadNotifs = data.notifications.filter((n) => !n.read).length;
+  const managerName = managerEmp?.name || session?.name || "Manager";
+  const firstName = managerName.split(" ")[0];
+
+  const quickActions = [
+    {
+      label: "Team Attendance",
+      sub: `${present}/${team.length} present`,
+      icon: CalendarCheck2,
+      tone: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+      onClick: () => router.push("/attendance"),
+    },
+    {
+      label: "Add Biometric",
+      sub: missedPunch.length > 0 ? `${missedPunch.length} missed punch` : "Manual fallback",
+      icon: Fingerprint,
+      tone: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+      onClick: () => router.push("/attendance?open=manual"),
+    },
+    {
+      label: "Approvals",
+      sub: totalPending > 0 ? `${totalPending} waiting` : "All caught up",
+      icon: BadgeCheck,
+      tone: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+      onClick: () =>
+        router.push(
+          pendingLeaves.length > 0
+            ? "/leave?tab=approvals"
+            : pendingCorr.length > 0
+            ? "/attendance?tab=corrections"
+            : "/leave?tab=approvals"
+        ),
+    },
+    {
+      label: "My Team",
+      sub: `${team.length} active staff`,
+      icon: Users,
+      tone: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",
+      onClick: () => router.push("/employees"),
+    },
+  ];
 
   return (
-    <div>
-      <PageHeader
-        title={`Team dashboard — ${managerName}`}
-        description={`You manage ${team.length} people. ${fmtDate(TODAY)}.`}
-      />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Mobile-First Manager Hero Card */}
+      <div className="relative overflow-hidden rounded-2xl border border-primary/15 bg-gradient-to-br from-primary/10 via-card to-amber-500/5 p-4 shadow-sm sm:p-5">
+        <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3.5">
+            <EmployeeAvatar id={managerUid || "MGR"} name={managerName} size={50} />
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-primary">
+                {fmtDate(realTodayIso)} · Manager Workspace
+              </p>
+              <h1 className="truncate text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+                {greeting}, {firstName}
+              </h1>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                {managerEmp?.designation || "Team Manager"} · Managing {team.length} member{team.length === 1 ? "" : "s"}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <Badge variant="outline" className="bg-background/70 text-[10px] font-medium">
+                  My Punch: {myTodayRec?.checkIn ? `In ${myTodayRec.checkIn}` : "Not scanned"}
+                </Badge>
+                {managerEmp?.branch && (
+                  <Badge variant="outline" className="bg-background/70 text-[10px] font-medium">
+                    {managerEmp.branch}
+                  </Badge>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-start sm:self-center">
+            {unreadNotifs > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 gap-1.5 rounded-xl bg-background/80 text-xs font-medium"
+                onClick={() => router.push("/notifications")}
+              >
+                <Bell className="h-3.5 w-3.5 text-primary" />
+                {unreadNotifs} alert{unreadNotifs > 1 ? "s" : ""}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1 rounded-xl bg-background/80 text-xs font-medium"
+              onClick={() => router.push(managerUid ? `/employees/${managerUid}` : "/employees")}
+            >
+              My Profile <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Tactile Quick Actions (2x2 on Mobile) */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+        {quickActions.map((act) => {
+          const Icon = act.icon;
+          return (
+            <button
+              key={act.label}
+              onClick={act.onClick}
+              className="group flex items-center gap-3 rounded-2xl border border-border bg-card p-3 text-left shadow-xs transition-all hover:border-primary/30 hover:shadow-sm active:scale-[0.98]"
+            >
+              <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${act.tone}`}>
+                <Icon className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-foreground sm:text-[13px]">{act.label}</p>
+                <p className="truncate text-[11px] text-muted-foreground">{act.sub}</p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 2x2 Mobile KPI Grid */}
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
         <KpiCard
-          label="Team size"
-          value={String(team.length)}
-          hint="Active members"
-          icon={<Users className="h-4 w-4" />}
-          onClick={() => router.push("/employees")}
-        />
-        <KpiCard
-          label="Present today"
-          value={String(present)}
-          hint={`${absent} absent · ${onLeave} on leave`}
-          icon={<UserCheck className="h-4 w-4" />}
+          label="Team Present"
+          value={`${present}/${team.length}`}
+          hint={`${late} late · ${halfDay} half-day`}
+          icon={<UserCheck className="h-4 w-4 text-emerald-600" />}
           onClick={() => router.push("/attendance")}
         />
         <KpiCard
-          label="Pending approvals"
-          value={String(pendingLeaves.length + pendingCorr.length)}
-          hint="Leave + corrections"
-          icon={<BadgeCheck className="h-4 w-4" />}
+          label="Pending Approvals"
+          value={String(totalPending)}
+          hint={`${pendingLeaves.length} leave · ${pendingCorr.length + pendingAttConfirm.length} att.`}
+          icon={<BadgeCheck className="h-4 w-4 text-amber-600" />}
           onClick={() => router.push("/leave?tab=approvals")}
         />
         <KpiCard
-          label="On leave today"
-          value={String(onLeave)}
-          hint="Approved leaves"
-          icon={<CalendarDays className="h-4 w-4" />}
+          label="Leave / Absent"
+          value={String(onLeave + absent)}
+          hint={`${onLeave} leave · ${absent} absent`}
+          icon={<CalendarDays className="h-4 w-4 text-blue-500" />}
           onClick={() => router.push("/leave")}
+        />
+        <KpiCard
+          label="Missed / No Scan"
+          value={String(missedPunch.length + notScanned)}
+          hint={`${missedPunch.length} missed · ${notScanned} no scan`}
+          icon={<AlertTriangle className="h-4 w-4 text-rose-500" />}
+          onClick={() => router.push("/attendance")}
         />
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
+      {/* Actionable Queue + Live Team Today Roster */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        {/* Pending Manager Approvals */}
+        <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/70 bg-muted/20 px-4 py-3">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <BadgeCheck className="h-4 w-4 text-primary" /> Needs Your Approval
+            </CardTitle>
+            {totalPending > 0 && (
+              <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                {totalPending} pending
+              </Badge>
+            )}
+          </CardHeader>
+          <CardContent className="max-h-[290px] divide-y divide-border/60 overflow-y-auto p-2 scrollbar-thin">
+            {totalPending === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 text-center">
+                <CheckCircle2 className="mb-1.5 h-8 w-8 text-emerald-500/80" />
+                <p className="text-xs font-semibold text-foreground">All Approvals Caught Up</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">No team leave or correction requests waiting.</p>
+              </div>
+            ) : (
+              <>
+                {pendingLeaves.slice(0, 5).map((l) => (
+                  <button
+                    key={l.id}
+                    onClick={() => router.push("/leave?tab=approvals")}
+                    className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-muted/50 transition-colors"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <EmployeeAvatar id={l.employeeId} name={nameOf(data, l.employeeId)} size={30} />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-foreground">{nameOf(data, l.employeeId)}</p>
+                        <p className="truncate text-[11px] text-muted-foreground">
+                          {l.type} · {fmtDate(l.startDate)} ({l.days}d)
+                        </p>
+                      </div>
+                    </div>
+                    <StatusBadge status={l.status} />
+                  </button>
+                ))}
+                {pendingCorr.slice(0, 5).map((c) => (
+                  <button
+                    key={c.id}
+                    onClick={() => router.push("/attendance?tab=corrections")}
+                    className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-muted/50 transition-colors"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <EmployeeAvatar id={c.employeeId} name={nameOf(data, c.employeeId)} size={30} />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-foreground">{nameOf(data, c.employeeId)}</p>
+                        <p className="truncate text-[11px] text-muted-foreground">
+                          Correction · {fmtDate(c.date)} ({c.requestedIn}–{c.requestedOut})
+                        </p>
+                      </div>
+                    </div>
+                    <StatusBadge status={c.status} />
+                  </button>
+                ))}
+                {pendingAttConfirm.slice(0, 4).map((a) => (
+                  <button
+                    key={a.id}
+                    onClick={() => router.push("/attendance?tab=confirmation")}
+                    className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-muted/50 transition-colors"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <EmployeeAvatar id={a.employeeId} name={nameOf(data, a.employeeId)} size={30} />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-foreground">{nameOf(data, a.employeeId)}</p>
+                        <p className="truncate text-[11px] text-muted-foreground">
+                          Punch confirm · {fmtDate(a.date)} ({a.checkIn || "Missing"} – {a.checkOut || "—"})
+                        </p>
+                      </div>
+                    </div>
+                    <StatusBadge status={a.confirmation} />
+                  </button>
+                ))}
+              </>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Live Team Today Attendance Roster */}
+        <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/70 bg-muted/20 px-4 py-3">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <Users className="h-4 w-4 text-primary" /> Team Status Today
+            </CardTitle>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs text-primary hover:text-primary"
+              onClick={() => router.push("/attendance")}
+            >
+              Register <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </CardHeader>
+          <CardContent className="max-h-[290px] divide-y divide-border/60 overflow-y-auto p-2 scrollbar-thin">
+            {teamRosterToday.length === 0 ? (
+              <p className="px-3 py-8 text-center text-xs text-muted-foreground">
+                No direct team members assigned yet.
+              </p>
+            ) : (
+              teamRosterToday.map(({ member, rec }) => {
+                const isMissed = Boolean(rec?.exception) || Boolean(rec && !rec.checkIn && rec.checkOut);
+                return (
+                  <button
+                    key={member.id}
+                    onClick={() => router.push(`/employees/${member.id}`)}
+                    className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-muted/50 transition-colors"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <EmployeeAvatar id={member.id} name={member.name} size={30} />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-foreground">{member.name}</p>
+                        <p className="truncate text-[11px] text-muted-foreground">
+                          {rec ? (
+                            <>
+                              In: {rec.checkIn || (isMissed ? "Missing" : "—")} · Out: {rec.checkOut || "—"}
+                            </>
+                          ) : (
+                            `${member.designation} · No punch yet`
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {rec?.exception && (
+                        <span className="hidden sm:inline-flex rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                          {rec.exception}
+                        </span>
+                      )}
+                      {rec ? (
+                        <StatusBadge status={rec.status} />
+                      ) : (
+                        <span className="rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          Pending
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Attendance Strength Trend + Upcoming Team Leaves & Announcements */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <ChartCard title="Team attendance strength" subtitle="Last 14 working days (% present)">
           {mounted ? (
-            <ResponsiveContainer width="100%" height={220}>
-              <AreaChart data={trend} margin={{ left: -20, right: 10 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                <XAxis dataKey="date" tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" />
-                <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" />
-                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
-                <Area
-                  type="monotone"
-                  dataKey="strength"
-                  stroke="#356AE6"
-                  fill="#356AE6"
-                  fillOpacity={0.12}
-                  strokeWidth={2}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
+            trend.length === 0 ? (
+              <div className="flex h-[200px] items-center justify-center text-xs text-muted-foreground">
+                No recent attendance data for team yet.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={200}>
+                <AreaChart data={trend} margin={{ left: -20, right: 10 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis dataKey="date" tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" />
+                  <YAxis domain={[0, 100]} tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" />
+                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                  <Area
+                    type="monotone"
+                    dataKey="strength"
+                    stroke="#356AE6"
+                    fill="#356AE6"
+                    fillOpacity={0.12}
+                    strokeWidth={2}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            )
           ) : (
-            <div className="h-[220px] w-full animate-pulse rounded bg-muted/40" />
+            <div className="h-[200px] w-full animate-pulse rounded bg-muted/40" />
           )}
         </ChartCard>
-        <Card className="border-border shadow-sm">
-          <CardHeader className="border-b border-border px-4 py-3">
+
+        <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/70 bg-muted/20 px-4 py-3">
             <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-              <CalendarDays className="h-4 w-4 text-primary" /> Upcoming team leave
+              <CalendarDays className="h-4 w-4 text-primary" /> Upcoming Team Leave
             </CardTitle>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs text-primary hover:text-primary"
+              onClick={() => router.push("/leave")}
+            >
+              All <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
           </CardHeader>
-          <CardContent className="p-2">
-            {upcoming.length === 0 ? (
-              <p className="px-2 py-4 text-xs text-muted-foreground">No upcoming leave requests.</p>
+          <CardContent className="max-h-[220px] space-y-1.5 overflow-y-auto p-3 scrollbar-thin">
+            {upcomingLeaves.length === 0 ? (
+              <p className="py-6 text-center text-xs text-muted-foreground">No upcoming team leave requests.</p>
             ) : (
-              upcoming.map((l) => (
-                <div key={l.id} className="flex items-center justify-between gap-2 px-2 py-1.5">
-                  <span className="min-w-0 flex items-center gap-2.5">
+              upcomingLeaves.map((l) => (
+                <div key={l.id} className="flex items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/60 px-2.5 py-2">
+                  <span className="flex min-w-0 items-center gap-2">
                     <EmployeeAvatar id={l.employeeId} name={nameOf(data, l.employeeId)} size={26} />
-                    <span className="min-w-0 truncate text-xs font-medium">{nameOf(data, l.employeeId)}</span>
-                  </span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    {fmtDate(l.startDate)} · {l.days}d
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs font-medium text-foreground">{nameOf(data, l.employeeId)}</span>
+                      <span className="block text-[10px] text-muted-foreground">
+                        {fmtDate(l.startDate)} · {l.days}d {l.type}
+                      </span>
+                    </span>
                   </span>
                   <StatusBadge status={l.status} />
                 </div>
@@ -658,42 +1032,39 @@ function ManagerDashboard() {
             )}
           </CardContent>
         </Card>
-      </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Card className="border-border shadow-sm xl:col-span-2">
-          <CardHeader className="border-b border-border px-4 py-3">
-            <CardTitle className="text-sm font-semibold">Team goals progress</CardTitle>
+        <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/70 bg-muted/20 px-4 py-3">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <Megaphone className="h-4 w-4 text-primary" /> Announcements
+            </CardTitle>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs text-primary hover:text-primary"
+              onClick={() => router.push("/notifications")}
+            >
+              All <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
           </CardHeader>
-          <CardContent className="space-y-3 p-4">
-            {goals.slice(0, 5).map((g) => (
-              <div key={g.id}>
-                <div className="mb-1 flex items-center justify-between gap-2 text-xs">
-                  <span className="truncate font-medium text-foreground">
-                    {g.title}{" "}
-                    <span className="font-normal text-muted-foreground">· {nameOf(data, g.employeeId)}</span>
-                  </span>
-                  <span className="shrink-0">
-                    <StatusBadge status={g.status} />
-                  </span>
+          <CardContent className="max-h-[220px] space-y-2 overflow-y-auto p-3 scrollbar-thin">
+            {visibleAnnouncements.length === 0 ? (
+              <p className="py-6 text-center text-xs text-muted-foreground">No announcements published.</p>
+            ) : (
+              visibleAnnouncements.map((a) => (
+                <div key={a.id} className="rounded-xl border border-border/80 bg-background/70 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="truncate text-xs font-semibold text-foreground">{a.title}</p>
+                    {a.priority === "High" && (
+                      <span className="shrink-0 rounded-full bg-rose-500/10 px-2 py-0.5 text-[9px] font-bold text-rose-600 dark:text-rose-400">
+                        Urgent
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{a.message}</p>
                 </div>
-                <Progress value={g.progress} className="h-1.5" />
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-        <Card className="border-border shadow-sm">
-          <CardHeader className="border-b border-border px-4 py-3">
-            <CardTitle className="text-sm font-semibold">Recent team activity</CardTitle>
-          </CardHeader>
-          <CardContent className="max-h-[260px] overflow-y-auto p-4 scrollbar-thin">
-            <Timeline
-              items={data.audit.slice(0, 6).map((a) => ({
-                at: a.timestamp,
-                title: a.action,
-                by: a.user,
-              }))}
-            />
+              ))
+            )}
           </CardContent>
         </Card>
       </div>

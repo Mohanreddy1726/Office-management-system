@@ -421,10 +421,10 @@ function BranchSelector() {
   const { prefs, setPref, session } = useStore();
   const canAll = session?.role === "super_admin" || session?.role === "hr_admin";
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="hidden items-center gap-1.5 sm:flex">
       <MapPin className="hidden h-3.5 w-3.5 text-muted-foreground md:block" />
       <Select value={prefs.branch} onValueChange={(v) => setPref({ branch: v as typeof prefs.branch })}>
-        <SelectTrigger className="h-8 w-[150px] text-xs">
+        <SelectTrigger className="h-8 w-[140px] text-xs">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -449,6 +449,7 @@ function QuickCreate() {
 
   const allItems: { label: string; to: string; search?: Record<string, string>; allowed: boolean }[] = [
     { label: "Add Employee", to: "/employees", search: { open: "add" }, allowed: isAdmin },
+    { label: "Add Manual Biometric", to: "/attendance", search: { open: "manual" }, allowed: isAdmin || isManager },
     { label: "Record Attendance Correction", to: "/attendance", search: { open: "correction" }, allowed: true },
     { label: "Process Payroll", to: "/payroll", search: { open: "run" }, allowed: isAdmin },
     { label: "Upload Document", to: "/documents", search: { open: "upload" }, allowed: true },
@@ -504,14 +505,37 @@ function NotificationsBell() {
 }
 
 function UserMenu() {
-  const { session, emp } = useStore();
+  const { session, emp, signOut, switchRole } = useStore();
+  const router = useRouter();
   if (!session) return null;
   const foundEmp = emp(session.userId ?? "");
   const me = foundEmp || {
     id: session.userId || "ADM-001",
-    name: session.role === "super_admin" ? "Super Admin" : "User",
-    designation: session.role === "super_admin" ? "Super Administrator" : "Staff",
+    name: session.name || (session.role === "super_admin" ? "Super Admin" : "User"),
+    designation: session.role === "super_admin" ? "Super Administrator" : ROLE_LABELS[session.role],
   };
+  const originalRole = (session.originalRole || session.role) as Role;
+
+  const handleQuickSwitch = async (targetRole: Role) => {
+    try {
+      const res = await fetch("/api/auth/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetRole }),
+      });
+      if (res.ok) {
+        switchRole(targetRole);
+        toast.success(
+          targetRole === "employee"
+            ? "Switched to My Employee Account"
+            : `Switched back to ${ROLE_LABELS[targetRole]}`
+        );
+        router.push("/dashboard");
+        router.refresh();
+      }
+    } catch {}
+  };
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -519,17 +543,46 @@ function UserMenu() {
           <EmployeeAvatar id={me.id} name={me.name} size={28} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
+      <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuLabel>
-          <p className="text-xs font-semibold">{me.name}</p>
-          <p className="text-[11px] font-normal text-muted-foreground">{me.designation}</p>
+          <p className="text-xs font-semibold truncate">{me.name}</p>
+          <p className="text-[11px] font-normal text-muted-foreground truncate">{ROLE_LABELS[session.role]}</p>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {originalRole === "manager" && (
+          <DropdownMenuItem onClick={() => handleQuickSwitch(session.role === "manager" ? "employee" : "manager")}>
+            {session.role === "manager" ? "Switch to Employee Account" : "Switch back to Manager"}
+          </DropdownMenuItem>
+        )}
+        {originalRole === "hr_admin" && (
+          <DropdownMenuItem onClick={() => handleQuickSwitch(session.role === "hr_admin" ? "employee" : "hr_admin")}>
+            {session.role === "hr_admin" ? "Switch to Employee Account" : "Switch back to HR Admin"}
+          </DropdownMenuItem>
+        )}
+        {originalRole === "super_admin" && session.role !== "super_admin" && (
+          <DropdownMenuItem onClick={() => handleQuickSwitch("super_admin")}>
+            Return to Super Admin
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild>
           <Link href="/notifications">Notifications</Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link href={`/employees/${me.id}`}>My profile</Link>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          className="text-rose-600 focus:bg-rose-500/10"
+          onClick={async () => {
+            signOut();
+            try {
+              await fetch("/api/auth/logout", { method: "POST" });
+            } catch {}
+            router.push("/login");
+            router.refresh();
+          }}
+        >
+          Sign out
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

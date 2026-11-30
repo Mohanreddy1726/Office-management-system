@@ -160,6 +160,22 @@ export default function AttendancePage() {
   const [corrPrefill, setCorrPrefill] = useState<{ empId?: string; date?: string; checkIn?: string; checkOut?: string } | null>(null);
   const [manualBioOpen, setManualBioOpen] = useState(false);
   const [lockOpen, setLockOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const openParam = params.get("open");
+    const tabParam = params.get("tab");
+    if (tabParam && ["daily", "monthly", "confirmation", "corrections", "shifts", "holidays"].includes(tabParam)) {
+      setTab(tabParam);
+    }
+    if (openParam === "manual" && !isEmployee) {
+      setManualBioOpen(true);
+    } else if (openParam === "correction") {
+      setCorrPrefill(null);
+      setCorrOpen(true);
+    }
+  }, [isEmployee]);
   const [shiftOpen, setShiftOpen] = useState(false);
   const [shiftToEdit, setShiftToEdit] = useState<Shift | null>(null);
   const [deleteConfirmShift, setDeleteConfirmShift] = useState<Shift | null>(null);
