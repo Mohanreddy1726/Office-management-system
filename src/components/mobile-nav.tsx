@@ -27,19 +27,21 @@ import {
   Briefcase,
   ShieldCheck,
   Undo2,
+  MapPin,
 } from "lucide-react";
 import { useStore } from "@/lib/data/store";
-import { ROLE_LABELS, type Role } from "@/lib/data/types";
+import { BRANCHES, ROLE_LABELS, type Role } from "@/lib/data/types";
 import { usePwa } from "@/components/pwa-install-prompt";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EmployeeAvatar } from "@/components/shared";
 import { toast } from "sonner";
 
 export function MobileNavBar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { session, data, signOut, switchRole, me } = useStore();
+  const { session, data, prefs, setPref, signOut, switchRole, me, pendingDocumentsCount } = useStore();
   const { isInstallable, isStandalone, promptInstall } = usePwa();
   const [moreOpen, setMoreOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -54,7 +56,7 @@ export function MobileNavBar() {
 
   const unreadNotifs = data.notifications.filter((n) => !n.read).length;
 
-  const { pendingLeavesCount, pendingAttCount } = useMemo(() => {
+  const { pendingLeavesCount, pendingAttCount, pendingDocsCount, unmappedBioCount } = useMemo(() => {
     if (isManager) {
       const teamIds = new Set(data.employees.filter((e) => e.managerId === uid).map((e) => e.id));
       const leavesCount = data.leaves.filter(
@@ -63,19 +65,44 @@ export function MobileNavBar() {
       const attCount =
         data.corrections.filter((c) => c.status === "Awaiting Manager" && teamIds.has(c.employeeId)).length +
         data.attendance.filter((a) => a.confirmation === "Awaiting Manager" && teamIds.has(a.employeeId)).length;
-      return { pendingLeavesCount: leavesCount, pendingAttCount: attCount };
+      return {
+        pendingLeavesCount: leavesCount,
+        pendingAttCount: attCount,
+        pendingDocsCount: 0,
+        unmappedBioCount: 0,
+      };
     }
     if (isAdmin) {
       const leavesCount = data.leaves.filter((l) =>
         ["Submitted", "Manager Review", "HR Review", "Pending", "Pending Review"].includes(l.status)
       ).length;
-      const attCount = data.corrections.filter((c) =>
-        ["Awaiting Manager", "Awaiting HR"].includes(c.status)
-      ).length;
-      return { pendingLeavesCount: leavesCount, pendingAttCount: attCount };
+      const attCount =
+        data.corrections.filter((c) => ["Awaiting Manager", "Awaiting HR"].includes(c.status)).length +
+        data.attendance.filter((a) => a.confirmation === "Awaiting HR").length;
+      const docsCount = Math.max(
+        pendingDocumentsCount,
+        data.documents.filter((d) => Boolean(d.ownerId) && d.status === "Pending Verification").length
+      );
+      return {
+        pendingLeavesCount: leavesCount,
+        pendingAttCount: attCount,
+        pendingDocsCount: docsCount,
+        unmappedBioCount: data.unmappedIds.length,
+      };
     }
-    return { pendingLeavesCount: 0, pendingAttCount: 0 };
-  }, [isManager, isAdmin, data.employees, data.leaves, data.corrections, data.attendance, uid]);
+    return { pendingLeavesCount: 0, pendingAttCount: 0, pendingDocsCount: 0, unmappedBioCount: 0 };
+  }, [
+    isManager,
+    isAdmin,
+    data.employees,
+    data.leaves,
+    data.corrections,
+    data.attendance,
+    data.documents,
+    data.unmappedIds,
+    pendingDocumentsCount,
+    uid,
+  ]);
 
   // Role-tailored 5-tab mobile bottom bar
   const primaryMorePaths = isEmployee
@@ -153,7 +180,7 @@ export function MobileNavBar() {
         },
         {
           id: "employees",
-          label: isManager ? "Team" : "People",
+          label: isManager ? "Team" : "Employees",
           href: "/employees",
           icon: Users,
           active: pathname.startsWith("/employees"),
@@ -180,7 +207,8 @@ export function MobileNavBar() {
           href: "#",
           icon: Menu,
           active: moreOpen || primaryMorePaths.some((p) => pathname.startsWith(p)),
-          badge: unreadNotifs > 0 ? unreadNotifs : null,
+          badge:
+            unreadNotifs + pendingDocsCount > 0 ? unreadNotifs + pendingDocsCount : null,
           onClick: () => setMoreOpen(true),
         },
       ];
@@ -219,115 +247,174 @@ export function MobileNavBar() {
     tone: string;
   };
 
-  const drawerItems: DrawerItem[] = [
-    ...(isManager || isAdmin
-      ? [
-          {
-            href: "/organization",
-            title: "Org Chart",
-            sub: "Teams & reporting",
-            icon: Building2,
-            tone: "bg-indigo-500/10 text-indigo-600",
-          },
-          {
-            href: "/analytics",
-            title: "Analytics",
-            sub: "Reports & insights",
-            icon: BarChart3,
-            tone: "bg-cyan-500/10 text-cyan-600",
-          },
-          {
-            href: "/payroll",
-            title: isManager ? "My Payslips" : "Payroll",
-            sub: isManager ? "Salary & slips" : "Pay runs & slips",
-            icon: Wallet,
-            tone: "bg-violet-500/10 text-violet-600",
-          },
-        ]
-      : []),
-    ...(isAdmin
-      ? [
-          {
-            href: "/biometric",
-            title: "Biometric",
-            sub: "Devices & IDs",
-            icon: Fingerprint,
-            tone: "bg-teal-500/10 text-teal-600",
-          },
-          {
-            href: "/onboarding",
-            title: "Onboarding",
-            sub: "Joiners & exit",
-            icon: UserPlus,
-            tone: "bg-orange-500/10 text-orange-600",
-          },
-          {
-            href: "/mail",
-            title: "Mail Log",
-            sub: "Emails & dispatch",
-            icon: Mails,
-            tone: "bg-pink-500/10 text-pink-600",
-          },
-        ]
-      : []),
-    {
-      href: "/notifications",
-      title: "Alerts & News",
-      sub: unreadNotifs > 0 ? `${unreadNotifs} unread` : "Announcements",
-      icon: Bell,
-      tone: "bg-sky-500/10 text-sky-600",
-    },
-    {
-      href: "/documents",
-      title: "Documents",
-      sub: "Letters & policies",
-      icon: FileText,
-      tone: "bg-emerald-500/10 text-emerald-600",
-    },
-    {
-      href: "/assets",
-      title: isEmployee ? "My Assets" : "Assets",
-      sub: "Laptop & hardware",
-      icon: Boxes,
-      tone: "bg-purple-500/10 text-purple-600",
-    },
-    {
-      href: "/holidays",
-      title: "Holidays",
-      sub: "Official calendar",
-      icon: CalendarHeart,
-      tone: "bg-rose-500/10 text-rose-600",
-    },
-    ...(role === "super_admin"
-      ? [
-          {
-            href: "/admin",
-            title: "Admin Settings",
-            sub: "System config",
-            icon: Settings,
-            tone: "bg-slate-500/10 text-slate-700 dark:text-slate-300",
-          },
-          {
-            href: "/audit-logs",
-            title: "Audit Logs",
-            sub: "Activity trail",
-            icon: ScrollText,
-            tone: "bg-zinc-500/10 text-zinc-700 dark:text-zinc-300",
-          },
-        ]
-      : []),
-    ...(uid
-      ? [
-          {
-            href: `/employees/${uid}`,
-            title: "My Profile",
-            sub: "Bank & details",
-            icon: User,
-            tone: "bg-amber-500/10 text-amber-600",
-          },
-        ]
-      : []),
-  ];
+  const drawerItems: DrawerItem[] = isAdmin
+    ? [
+        {
+          href: "/payroll",
+          title: "Payroll",
+          sub: "Pay runs & slips",
+          icon: Wallet,
+          tone: "bg-violet-500/10 text-violet-600",
+        },
+        {
+          href: pendingDocsCount > 0 ? "/documents?tab=pending" : "/documents",
+          title: "Documents",
+          sub: pendingDocsCount > 0 ? `${pendingDocsCount} pending HR` : "Letters & policies",
+          icon: FileText,
+          tone: "bg-emerald-500/10 text-emerald-600",
+        },
+        {
+          href: "/biometric",
+          title: "Biometric",
+          sub: unmappedBioCount > 0 ? `${unmappedBioCount} unmapped IDs` : "Devices & sync",
+          icon: Fingerprint,
+          tone: "bg-teal-500/10 text-teal-600",
+        },
+        {
+          href: "/onboarding",
+          title: "Onboarding",
+          sub: "Joiners & exits",
+          icon: UserPlus,
+          tone: "bg-orange-500/10 text-orange-600",
+        },
+        {
+          href: "/analytics",
+          title: "Analytics",
+          sub: "Reports & insights",
+          icon: BarChart3,
+          tone: "bg-cyan-500/10 text-cyan-600",
+        },
+        {
+          href: "/organization",
+          title: "Org Chart",
+          sub: "Teams & reporting",
+          icon: Building2,
+          tone: "bg-indigo-500/10 text-indigo-600",
+        },
+        {
+          href: "/mail",
+          title: "Mail Log",
+          sub: "Emails & dispatch",
+          icon: Mails,
+          tone: "bg-pink-500/10 text-pink-600",
+        },
+        {
+          href: "/assets",
+          title: "Assets",
+          sub: "Laptop & hardware",
+          icon: Boxes,
+          tone: "bg-purple-500/10 text-purple-600",
+        },
+        {
+          href: "/holidays",
+          title: "Holidays",
+          sub: "Official calendar",
+          icon: CalendarHeart,
+          tone: "bg-rose-500/10 text-rose-600",
+        },
+        {
+          href: "/notifications",
+          title: "Alerts & News",
+          sub: unreadNotifs > 0 ? `${unreadNotifs} unread` : "Announcements",
+          icon: Bell,
+          tone: "bg-sky-500/10 text-sky-600",
+        },
+        ...(role === "super_admin"
+          ? [
+              {
+                href: "/admin",
+                title: "Admin Settings",
+                sub: "System config",
+                icon: Settings,
+                tone: "bg-slate-500/10 text-slate-700 dark:text-slate-300",
+              },
+              {
+                href: "/audit-logs",
+                title: "Audit Logs",
+                sub: "Activity trail",
+                icon: ScrollText,
+                tone: "bg-zinc-500/10 text-zinc-700 dark:text-zinc-300",
+              },
+            ]
+          : []),
+        ...(uid
+          ? [
+              {
+                href: `/employees/${uid}`,
+                title: "My Profile",
+                sub: "Bank & details",
+                icon: User,
+                tone: "bg-amber-500/10 text-amber-600",
+              },
+            ]
+          : []),
+      ]
+    : [
+        ...(isManager
+          ? [
+              {
+                href: "/organization",
+                title: "Org Chart",
+                sub: "Teams & reporting",
+                icon: Building2,
+                tone: "bg-indigo-500/10 text-indigo-600",
+              },
+              {
+                href: "/analytics",
+                title: "Analytics",
+                sub: "Reports & insights",
+                icon: BarChart3,
+                tone: "bg-cyan-500/10 text-cyan-600",
+              },
+              {
+                href: "/payroll",
+                title: "My Payslips",
+                sub: "Salary & slips",
+                icon: Wallet,
+                tone: "bg-violet-500/10 text-violet-600",
+              },
+            ]
+          : []),
+        {
+          href: "/notifications",
+          title: "Alerts & News",
+          sub: unreadNotifs > 0 ? `${unreadNotifs} unread` : "Announcements",
+          icon: Bell,
+          tone: "bg-sky-500/10 text-sky-600",
+        },
+        {
+          href: "/documents",
+          title: "Documents",
+          sub: "Letters & policies",
+          icon: FileText,
+          tone: "bg-emerald-500/10 text-emerald-600",
+        },
+        {
+          href: "/assets",
+          title: isEmployee ? "My Assets" : "Assets",
+          sub: "Laptop & hardware",
+          icon: Boxes,
+          tone: "bg-purple-500/10 text-purple-600",
+        },
+        {
+          href: "/holidays",
+          title: "Holidays",
+          sub: "Official calendar",
+          icon: CalendarHeart,
+          tone: "bg-rose-500/10 text-rose-600",
+        },
+        ...(uid
+          ? [
+              {
+                href: `/employees/${uid}`,
+                title: "My Profile",
+                sub: "Bank & details",
+                icon: User,
+                tone: "bg-amber-500/10 text-amber-600",
+              },
+            ]
+          : []),
+      ];
 
   return (
     <>
@@ -430,6 +517,32 @@ export function MobileNavBar() {
                 >
                   Install
                 </button>
+              </div>
+            )}
+
+            {/* Branch Filter inside Mobile More Sheet for Admins */}
+            {isAdmin && (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-3 py-2.5">
+                <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                  <MapPin className="h-4 w-4 text-primary" />
+                  <span>Active Branch</span>
+                </div>
+                <Select
+                  value={prefs.branch}
+                  onValueChange={(v) => setPref({ branch: v as typeof prefs.branch })}
+                >
+                  <SelectTrigger className="h-8 w-[145px] text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All Branches">All Branches</SelectItem>
+                    {BRANCHES.map((b) => (
+                      <SelectItem key={b} value={b}>
+                        {b}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )}
 

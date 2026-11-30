@@ -84,49 +84,133 @@ function useBranchEmployees() {
 /* ---------- Super Admin / HR dashboard ---------- */
 
 function AdminDashboard() {
-  const { data, me } = useStore();
+  const { data, session, me, prefs, pendingDocumentsCount } = useStore();
   const router = useRouter();
   const emps = useBranchEmployees();
-  const today = data.attendance.filter((a) => a.date === TODAY);
-  const present = today.filter((a) => ["Present", "Late"].includes(a.status)).length;
-  const onLeave = today.filter((a) => a.status === "Leave").length;
-  const pendingConfirm = data.attendance.filter((a) => a.confirmation.startsWith("Awaiting")).length;
-  const pendingLeaves = data.leaves.filter((l) =>
-    ["Submitted", "Manager Review", "HR Review", "Pending", "Pending Review"].includes(l.status)
+
+  const realTodayIso = useMemo(() => {
+    try {
+      return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    } catch {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    }
+  }, []);
+
+  const realPeriod = realTodayIso.slice(0, 7);
+
+  const greeting = useMemo(() => {
+    const h = new Date().getHours();
+    if (h < 12) return "Good morning";
+    if (h < 17) return "Good afternoon";
+    return "Good evening";
+  }, []);
+
+  const scopedIds = useMemo(() => new Set(emps.map((e) => e.id)), [emps]);
+
+  const todayAtt = useMemo(
+    () => data.attendance.filter((a) => a.date === realTodayIso && scopedIds.has(a.employeeId)),
+    [data.attendance, realTodayIso, scopedIds]
   );
-  const currentRun = data.payrollRuns.find((r) => r.period === CURRENT_PERIOD);
+
+  const present = todayAtt.filter((a) => ["Present", "Late"].includes(a.status)).length;
+  const lateCount = todayAtt.filter((a) => a.status === "Late").length;
+  const halfDayCount = todayAtt.filter((a) => a.status === "Half Day").length;
+  const absentCount = todayAtt.filter((a) => a.status === "Absent").length;
+  const onLeave = todayAtt.filter((a) => a.status === "Leave").length;
+  const missedPunch = todayAtt.filter((a) => Boolean(a.exception) || (!a.checkIn && Boolean(a.checkOut)));
+
+  const pendingConfirm = useMemo(
+    () =>
+      data.attendance.filter(
+        (a) => a.confirmation.startsWith("Awaiting") && scopedIds.has(a.employeeId)
+      ).length,
+    [data.attendance, scopedIds]
+  );
+
+  const pendingLeaves = useMemo(
+    () =>
+      data.leaves.filter(
+        (l) =>
+          ["Submitted", "Manager Review", "HR Review", "Pending", "Pending Review"].includes(l.status) &&
+          scopedIds.has(l.employeeId)
+      ),
+    [data.leaves, scopedIds]
+  );
+
+  const pendingCorr = useMemo(
+    () =>
+      data.corrections.filter(
+        (c) => ["Awaiting Manager", "Awaiting HR"].includes(c.status) && scopedIds.has(c.employeeId)
+      ),
+    [data.corrections, scopedIds]
+  );
+
+  const pendingVerifyDocs = useMemo(
+    () =>
+      data.documents.filter(
+        (d) => Boolean(d.ownerId) && d.status === "Pending Verification" && scopedIds.has(d.ownerId!)
+      ),
+    [data.documents, scopedIds]
+  );
+
+  const pendingDocsTotal = Math.max(pendingDocumentsCount, pendingVerifyDocs.length);
+  const currentRun =
+    data.payrollRuns.find((r) => r.period === realPeriod) ||
+    data.payrollRuns.find((r) => r.period === CURRENT_PERIOD);
+  const estimatedMonthlyPayroll = useMemo(
+    () => emps.reduce((sum, e) => sum + (Number(e.monthlyGross) || 0), 0),
+    [emps]
+  );
+  const displayPayrollAmount =
+    currentRun?.period === realPeriod && currentRun.gross > 0
+      ? currentRun.gross
+      : estimatedMonthlyPayroll;
+
   const active = emps.filter((e) => e.status === "Active").length;
+  const probation = emps.filter((e) => e.status === "Probation").slice(0, 5);
+  const pendingStaffCount = data.employees.filter((e) => e.status === "Pending Verification").length;
 
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  // Charts data
+  // Dynamic last 6 months headcount trend
   const headcountTrend = useMemo(() => {
-    const months = ["May", "Jun", "Jul", "Aug", "Sep", "Oct"];
-    return months.map((m, i) => {
-      const end = new Date(`2026-${String(i + 5).padStart(2, "0")}-28T00:00:00Z`);
-      const count = emps.filter((e) => new Date(e.joiningDate + "T00:00:00Z") <= end).length;
-      return { month: m, headcount: count };
-    });
-  }, [emps]);
+    const baseYear = Number(realTodayIso.slice(0, 4)) || 2026;
+    const baseMonth = (Number(realTodayIso.slice(5, 7)) || 1) - 1;
+    const out: { month: string; headcount: number }[] = [];
+    for (let offset = 5; offset >= 0; offset--) {
+      const dt = new Date(Date.UTC(baseYear, baseMonth - offset, 1));
+      const endOfMonth = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0));
+      const label = dt.toLocaleDateString("en-IN", { month: "short", timeZone: "UTC" });
+      const count = emps.filter((e) => {
+        if (!e.joiningDate) return true;
+        const j = new Date(e.joiningDate + "T00:00:00Z");
+        return !Number.isNaN(j.getTime()) && j <= endOfMonth;
+      }).length;
+      out.push({ month: label, headcount: count });
+    }
+    return out;
+  }, [emps, realTodayIso]);
 
   const deptData = useMemo(() => {
     const map = new Map<string, number>();
-    for (const e of emps) map.set(e.department, (map.get(e.department) ?? 0) + 1);
+    for (const e of emps) map.set(e.department || "General", (map.get(e.department || "General") ?? 0) + 1);
     return Array.from(map.entries()).map(([name, value]) => ({ name, value }));
   }, [emps]);
 
   const attDonut = useMemo(
-    () => [
-      { name: "Present", value: present },
-      { name: "On Leave", value: onLeave },
-      { name: "Absent", value: today.filter((a) => a.status === "Absent").length },
-      { name: "Half Day", value: today.filter((a) => a.status === "Half Day").length },
-      { name: "Late", value: today.filter((a) => a.status === "Late").length },
-    ],
-    [present, onLeave, today]
+    () =>
+      [
+        { name: "Present", value: present - lateCount },
+        { name: "Late", value: lateCount },
+        { name: "Half Day", value: halfDayCount },
+        { name: "On Leave", value: onLeave },
+        { name: "Absent", value: absentCount },
+      ].filter((d) => d.value > 0),
+    [present, lateCount, halfDayCount, onLeave, absentCount]
   );
 
   const payrollBars = data.payrollRuns.map((r) => ({
@@ -138,140 +222,353 @@ function AdminDashboard() {
   const pendingApprovals = useMemo(() => {
     const items = pendingLeaves.map((l) => ({
       kind: "Leave",
-      label: `${l.type}`,
-      sub: `${nameOf(data, l.employeeId)} · ${fmtDate(l.startDate)}–${fmtDate(l.endDate)}`,
+      empId: l.employeeId,
+      label: nameOf(data, l.employeeId),
+      sub: `${l.type} · ${fmtDate(l.startDate)} (${l.days}d)`,
+      status: l.status,
       link: "/leave?tab=approvals",
     }));
-    const corr = data.corrections
-      .filter((c) => ["Awaiting Manager", "Awaiting HR"].includes(c.status))
-      .map((c) => ({
-        kind: "Correction",
-        label: "Attendance correction",
-        sub: `${nameOf(data, c.employeeId)} · ${fmtDate(c.date)}`,
-        link: "/attendance?tab=corrections",
-      }));
-    return [...items, ...corr].slice(0, 7);
-  }, [pendingLeaves, data]);
+    const corr = pendingCorr.map((c) => ({
+      kind: "Correction",
+      empId: c.employeeId,
+      label: nameOf(data, c.employeeId),
+      sub: `Attendance correction · ${fmtDate(c.date)}`,
+      status: c.status,
+      link: "/attendance?tab=corrections",
+    }));
+    const docs = pendingVerifyDocs.map((d) => ({
+      kind: "Document",
+      empId: d.ownerId || "",
+      label: nameOf(data, d.ownerId || ""),
+      sub: `Verify: ${d.name}`,
+      status: d.status,
+      link: "/documents?tab=pending",
+    }));
+    return [...items, ...corr, ...docs].slice(0, 8);
+  }, [pendingLeaves, pendingCorr, pendingVerifyDocs, data]);
+
+  const todayExceptions = useMemo(
+    () =>
+      todayAtt
+        .filter(
+          (a) =>
+            Boolean(a.exception) ||
+            (!a.checkIn && Boolean(a.checkOut)) ||
+            a.status === "Absent" ||
+            a.status === "Half Day" ||
+            a.status === "Late"
+        )
+        .slice(0, 8),
+    [todayAtt]
+  );
+
+  const currentMonthIdx = useMemo(() => {
+    const d = new Date(realTodayIso + "T00:00:00Z");
+    return Number.isNaN(d.getTime()) ? new Date().getUTCMonth() : d.getUTCMonth();
+  }, [realTodayIso]);
+
+  const currentMonthShort = useMemo(() => {
+    const d = new Date(realTodayIso + "T00:00:00Z");
+    return Number.isNaN(d.getTime())
+      ? "Month"
+      : d.toLocaleDateString("en-IN", { month: "short", timeZone: "UTC" });
+  }, [realTodayIso]);
 
   const birthdays = useMemo(() => {
-    const anniv = (d: string, m: number) => new Date(d + "T00:00:00Z").getUTCMonth() === m;
-    return emps
-      .filter((e) => anniv(e.dob, 9))
-      .map((e) => ({ e, day: new Date(e.dob + "T00:00:00Z").getUTCDate(), what: "Birthday" }))
-      .concat(
-        emps
-          .filter((e) => anniv(e.joiningDate, 9))
-          .map((e) => ({
-            e,
-            day: new Date(e.joiningDate + "T00:00:00Z").getUTCDate(),
-            what: "Work anniversary",
-          }))
-      )
-      .sort((a, b) => a.day - b.day)
-      .slice(0, 6);
-  }, [emps]);
+    const isThisMonth = (d?: string) => {
+      if (!d) return false;
+      const dt = new Date(d + "T00:00:00Z");
+      return !Number.isNaN(dt.getTime()) && dt.getUTCMonth() === currentMonthIdx;
+    };
+    const bdays = emps
+      .filter((e) => isThisMonth(e.dob))
+      .map((e) => ({ e, day: new Date(e.dob + "T00:00:00Z").getUTCDate(), what: "Birthday" }));
+    const annivs = emps
+      .filter((e) => isThisMonth(e.joiningDate))
+      .map((e) => ({
+        e,
+        day: new Date(e.joiningDate + "T00:00:00Z").getUTCDate(),
+        what: "Work anniversary",
+      }));
+    return [...bdays, ...annivs].sort((a, b) => a.day - b.day).slice(0, 6);
+  }, [emps, currentMonthIdx]);
 
-  const probation = emps.filter((e) => e.status === "Probation").slice(0, 5);
-  const expiring = data.documents
-    .filter((d) => d.expiresAt)
-    .filter(
-      (d) =>
-        (new Date(d.expiresAt! + "T00:00:00Z").getTime() -
-          new Date(TODAY + "T00:00:00Z").getTime()) /
-          86400000 <
-        60
-    )
-    .slice(0, 5);
+  const expiring = useMemo(
+    () =>
+      data.documents
+        .filter((d) => d.expiresAt)
+        .filter((d) => {
+          const diff =
+            (new Date(d.expiresAt! + "T00:00:00Z").getTime() -
+              new Date(realTodayIso + "T00:00:00Z").getTime()) /
+            86400000;
+          return !Number.isNaN(diff) && diff < 60;
+        })
+        .slice(0, 5),
+    [data.documents, realTodayIso]
+  );
 
   const branchCounts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const e of data.employees) map.set(e.branch, (map.get(e.branch) ?? 0) + 1);
+    for (const e of data.employees) {
+      if (e.status === "Inactive" || e.status === "Resigned") continue;
+      map.set(e.branch || "Headquarters", (map.get(e.branch || "Headquarters") ?? 0) + 1);
+    }
     return Array.from(map.entries());
   }, [data.employees]);
 
+  const unreadNotifs = data.notifications.filter((n) => !n.read).length;
+  const adminEmp = me();
+  const adminUid = session?.employeeId || session?.userId || adminEmp?.id || "";
+  const adminFullName = adminEmp?.name || session?.name || (session?.role === "super_admin" ? "Super Admin" : "HR Admin");
+  const adminFirstName = adminFullName.split(" ")[0];
+  const isSuperAdmin = session?.role === "super_admin";
+  const totalPendingActions = pendingLeaves.length + pendingCorr.length + pendingDocsTotal;
+
   const quickActions = [
-    { label: "Add Employee", icon: Plus, to: "/employees?open=add" },
-    { label: "Attendance Correction", icon: ClipboardList, to: "/attendance?open=correction" },
-    { label: "Process Payroll", icon: Wallet, to: "/payroll?open=run" },
-    { label: "Upload Document", icon: Upload, to: "/documents?open=upload" },
-    { label: "View Approvals", icon: BadgeCheck, to: "/leave?tab=approvals" },
+    {
+      label: "Add Biometric",
+      sub: missedPunch.length > 0 ? `${missedPunch.length} missed punch` : "Manual punch",
+      icon: Fingerprint,
+      tone: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+      onClick: () => router.push("/attendance?open=manual"),
+    },
+    {
+      label: "Approvals",
+      sub:
+        pendingLeaves.length + pendingCorr.length > 0
+          ? `${pendingLeaves.length + pendingCorr.length} waiting`
+          : "Leave & corr.",
+      icon: BadgeCheck,
+      tone: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+      onClick: () => router.push("/leave?tab=approvals"),
+    },
+    {
+      label: "Verify Docs",
+      sub: pendingDocsTotal > 0 ? `${pendingDocsTotal} pending HR` : "All verified",
+      icon: FileText,
+      tone: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+      onClick: () => router.push("/documents?tab=pending"),
+    },
+    {
+      label: "Payroll",
+      sub: inr(displayPayrollAmount, { compact: true }) + " est.",
+      icon: Wallet,
+      tone: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",
+      onClick: () => router.push("/payroll"),
+    },
   ];
 
-  const adminName = me()?.name?.split(" ")[0] || "Admin";
-
   return (
-    <div>
-      <PageHeader
-        title={`Good morning, ${adminName}`}
-        description={`Admin overview for ${fmtDate(TODAY)} — ${emps.length} people across the organization.`}
-      />
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Mobile-First HR / Admin Hero Card */}
+      <div className="relative overflow-hidden rounded-2xl border border-primary/15 bg-gradient-to-br from-primary/10 via-card to-emerald-500/5 p-4 shadow-sm sm:p-5">
+        <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3.5">
+            <EmployeeAvatar id={adminUid || "ADM"} name={adminFullName} size={50} />
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-primary">
+                {fmtDate(realTodayIso)} · {isSuperAdmin ? "Super Admin" : "HR Operations"}
+              </p>
+              <h1 className="truncate text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+                {greeting}, {adminFirstName}
+              </h1>
+              <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                {emps.length} workforce members ({prefs.branch}) · {present} present today
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <Badge variant="outline" className="bg-background/70 text-[10px] font-medium">
+                  {active} Active · {probation.length} Probation
+                </Badge>
+                {pendingStaffCount > 0 && (
+                  <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                    {pendingStaffCount} Onboarding Pending
+                  </Badge>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-start sm:self-center">
+            {unreadNotifs > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 gap-1.5 rounded-xl bg-background/80 text-xs font-medium"
+                onClick={() => router.push("/notifications")}
+              >
+                <Bell className="h-3.5 w-3.5 text-primary" />
+                {unreadNotifs} alert{unreadNotifs > 1 ? "s" : ""}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1 rounded-xl bg-background/80 text-xs font-medium"
+              onClick={() => router.push("/employees")}
+            >
+              Directory <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Tactile 2x2 Mobile Quick Actions */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+        {quickActions.map((act) => {
+          const Icon = act.icon;
+          return (
+            <button
+              key={act.label}
+              onClick={act.onClick}
+              className="group flex items-center gap-3 rounded-2xl border border-border bg-card p-3 text-left shadow-xs transition-all hover:border-primary/30 hover:shadow-sm active:scale-[0.98]"
+            >
+              <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${act.tone}`}>
+                <Icon className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-foreground sm:text-[13px]">{act.label}</p>
+                <p className="truncate text-[11px] text-muted-foreground">{act.sub}</p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 2x2 Mobile KPI Grid */}
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
         <KpiCard
-          label="Total employees"
+          label="Total Workforce"
           value={String(emps.length)}
-          hint={`${active} active`}
-          icon={<Users className="h-4 w-4" />}
+          hint={`${active} active · ${data.joiners.length} joiners`}
+          icon={<Users className="h-4 w-4 text-primary" />}
           onClick={() => router.push("/employees")}
         />
         <KpiCard
-          label="Present today"
-          value={String(present)}
-          hint={`${Math.round((present / Math.max(1, emps.length)) * 100)}% of workforce`}
-          icon={<UserCheck className="h-4 w-4" />}
-          trend={{ dir: "up", text: "+3 vs yesterday" }}
+          label="Present Today"
+          value={`${present}/${emps.length}`}
+          hint={`${Math.round((present / Math.max(1, emps.length)) * 100)}% · ${lateCount} late`}
+          icon={<UserCheck className="h-4 w-4 text-emerald-600" />}
           onClick={() => router.push("/attendance")}
         />
         <KpiCard
-          label="On leave today"
-          value={String(onLeave)}
-          hint="Approved leave"
-          icon={<Plane className="h-4 w-4" />}
-          onClick={() => router.push("/leave")}
-        />
-        <KpiCard
-          label="Pending approvals"
-          value={String(
-            pendingLeaves.length +
-              data.corrections.filter((c) => c.status.startsWith("Awaiting")).length
-          )}
-          hint="Leave + attendance corrections"
-          icon={<BadgeCheck className="h-4 w-4" />}
+          label="Pending HR Action"
+          value={String(totalPendingActions)}
+          hint={`${pendingLeaves.length} leave · ${pendingCorr.length} corr · ${pendingDocsTotal} doc`}
+          icon={<BadgeCheck className="h-4 w-4 text-amber-600" />}
           onClick={() => router.push("/leave?tab=approvals")}
         />
         <KpiCard
-          label="Awaiting confirmation"
-          value={String(pendingConfirm)}
-          hint="Attendance workflow in progress"
-          icon={<ClipboardList className="h-4 w-4" />}
-          onClick={() => router.push("/attendance?tab=confirmation")}
-        />
-        <KpiCard
-          label="Upcoming joiners"
-          value={String(data.joiners.length)}
-          hint="Next 2 weeks"
-          icon={<UserPlus className="h-4 w-4" />}
-          onClick={() => router.push("/onboarding")}
-        />
-        <KpiCard
-          label="Payroll estimate"
-          value={inr(currentRun?.gross ?? 0, { compact: true })}
-          hint={`${CURRENT_PERIOD} · ${currentRun?.headcount ?? emps.length} employees`}
-          icon={<HandCoins className="h-4 w-4" />}
-          onClick={() => router.push("/payroll")}
-        />
-        <KpiCard
-          label="Expiring documents"
-          value={String(expiring.length)}
-          hint="Within 60 days"
-          icon={<FileClock className="h-4 w-4" />}
-          onClick={() => router.push("/documents")}
+          label="Leave / Absent"
+          value={String(onLeave + absentCount)}
+          hint={`${onLeave} leave · ${absentCount} abs · ${missedPunch.length} missed`}
+          icon={<AlertTriangle className="h-4 w-4 text-rose-500" />}
+          onClick={() => router.push("/attendance")}
         />
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
+      {/* Priority HR Action Queues (Above Charts on Mobile) */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/70 bg-muted/20 px-4 py-3">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <BadgeCheck className="h-4 w-4 text-primary" /> HR Approval &amp; Verification Queue
+            </CardTitle>
+            {totalPendingActions > 0 && (
+              <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                {totalPendingActions} pending
+              </Badge>
+            )}
+          </CardHeader>
+          <CardContent className="max-h-[290px] divide-y divide-border/60 overflow-y-auto p-2 scrollbar-thin">
+            {pendingApprovals.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 text-center">
+                <CheckCircle2 className="mb-1.5 h-8 w-8 text-emerald-500/80" />
+                <p className="text-xs font-semibold text-foreground">All HR Queues Clear</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">No leave, correction, or document approvals waiting.</p>
+              </div>
+            ) : (
+              pendingApprovals.map((p, i) => (
+                <button
+                  key={`${p.kind}-${p.empId}-${i}`}
+                  onClick={() => router.push(p.link)}
+                  className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-muted/50 transition-colors"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <EmployeeAvatar id={p.empId || "HR"} name={p.label} size={30} />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-foreground">{p.label}</p>
+                      <p className="truncate text-[11px] text-muted-foreground">{p.sub}</p>
+                    </div>
+                  </div>
+                  <Badge variant="outline" className="shrink-0 text-[10px]">
+                    {p.kind}
+                  </Badge>
+                </button>
+              ))
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/70 bg-muted/20 px-4 py-3">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <AlertTriangle className="h-4 w-4 text-amber-500" /> Today&apos;s Attendance Exceptions
+            </CardTitle>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs text-primary hover:text-primary"
+              onClick={() => router.push("/attendance")}
+            >
+              Register <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </CardHeader>
+          <CardContent className="max-h-[290px] divide-y divide-border/60 overflow-y-auto p-2 scrollbar-thin">
+            {todayExceptions.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 text-center">
+                <CheckCircle2 className="mb-1.5 h-8 w-8 text-emerald-500/80" />
+                <p className="text-xs font-semibold text-foreground">No Attendance Exceptions Today</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  All {present} present staff scanned on time ({pendingConfirm} awaiting confirm).
+                </p>
+              </div>
+            ) : (
+              todayExceptions.map((a) => (
+                <button
+                  key={a.id}
+                  onClick={() => router.push("/attendance")}
+                  className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-muted/50 transition-colors"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <EmployeeAvatar id={a.employeeId} name={nameOf(data, a.employeeId)} size={30} />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-foreground">{nameOf(data, a.employeeId)}</p>
+                      <p className="truncate text-[11px] text-muted-foreground">
+                        In: {a.checkIn || (a.exception === "Missed Check-In" ? "Missing" : "—")} · Out: {a.checkOut || "—"}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {a.exception && (
+                      <span className="hidden sm:inline-flex rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                        {a.exception}
+                      </span>
+                    )}
+                    <StatusBadge status={a.status} />
+                  </div>
+                </button>
+              ))
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Analytics Row 1 */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <ChartCard title="Headcount trend" subtitle="Last 6 months" className="xl:col-span-2">
           {mounted ? (
-            <ResponsiveContainer width="100%" height={220}>
+            <ResponsiveContainer width="100%" height={210}>
               <LineChart data={headcountTrend} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="month" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
@@ -281,37 +578,44 @@ function AdminDashboard() {
               </LineChart>
             </ResponsiveContainer>
           ) : (
-            <div className="h-[220px] w-full animate-pulse rounded bg-muted/40" />
+            <div className="h-[210px] w-full animate-pulse rounded bg-muted/40" />
           )}
         </ChartCard>
-        <ChartCard title="Attendance today" subtitle="Status distribution">
+        <ChartCard title="Attendance today" subtitle={`Status distribution (${fmtDate(realTodayIso)})`}>
           {mounted ? (
-            <ResponsiveContainer width="100%" height={220}>
-              <PieChart>
-                <Pie
-                  data={attDonut}
-                  dataKey="value"
-                  nameKey="name"
-                  innerRadius={55}
-                  outerRadius={85}
-                  paddingAngle={2}
-                >
-                  {attDonut.map((_, i) => (
-                    <Cell key={i} fill={COLORS[i % COLORS.length]} />
-                  ))}
-                </Pie>
-                <Legend iconSize={8} wrapperStyle={{ fontSize: 11 }} />
-                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
-              </PieChart>
-            </ResponsiveContainer>
+            attDonut.length === 0 ? (
+              <div className="flex h-[210px] items-center justify-center text-xs text-muted-foreground">
+                No attendance logs recorded for today yet.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={210}>
+                <PieChart>
+                  <Pie
+                    data={attDonut}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={52}
+                    outerRadius={80}
+                    paddingAngle={2}
+                  >
+                    {attDonut.map((_, i) => (
+                      <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Legend iconSize={8} wrapperStyle={{ fontSize: 11 }} />
+                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                </PieChart>
+              </ResponsiveContainer>
+            )
           ) : (
-            <div className="h-[220px] w-full animate-pulse rounded bg-muted/40" />
+            <div className="h-[210px] w-full animate-pulse rounded bg-muted/40" />
           )}
         </ChartCard>
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <ChartCard title="Department distribution" subtitle="Employee count by department">
+      {/* Analytics Row 2 */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <ChartCard title="Department distribution" subtitle="Active staff by department">
           {mounted ? (
             <ResponsiveContainer width="100%" height={200}>
               <BarChart data={deptData} layout="vertical" margin={{ left: 10, right: 10 }}>
@@ -332,7 +636,7 @@ function AdminDashboard() {
             <div className="h-[200px] w-full animate-pulse rounded bg-muted/40" />
           )}
         </ChartCard>
-        <ChartCard title="Monthly payroll" subtitle="Gross vs net by period">
+        <ChartCard title="Monthly payroll" subtitle={`Est. ${realPeriod}: ${inr(displayPayrollAmount, { compact: true })}`}>
           {mounted ? (
             <ResponsiveContainer width="100%" height={200}>
               <BarChart data={payrollBars} margin={{ left: -10, right: 10 }}>
@@ -352,9 +656,11 @@ function AdminDashboard() {
             <div className="h-[200px] w-full animate-pulse rounded bg-muted/40" />
           )}
         </ChartCard>
-        <Card className="border-border shadow-sm">
-          <CardHeader className="border-b border-border px-4 py-3">
-            <CardTitle className="text-sm font-semibold">Branch-wise headcount</CardTitle>
+        <Card className="rounded-2xl border-border shadow-sm">
+          <CardHeader className="border-b border-border/70 bg-muted/20 px-4 py-3">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <Building2 className="h-4 w-4 text-primary" /> Branch-wise headcount
+            </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2.5 p-4">
             {branchCounts.map(([b, c]) => (
@@ -363,130 +669,82 @@ function AdminDashboard() {
                   <span className="font-medium text-foreground">{b}</span>
                   <span className="text-muted-foreground">{c}</span>
                 </div>
-                <Progress value={(c / data.employees.length) * 100} className="h-1.5" />
+                <Progress value={(c / Math.max(1, emps.length)) * 100} className="h-1.5" />
               </div>
             ))}
           </CardContent>
         </Card>
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Card className="border-border shadow-sm">
-          <CardHeader className="border-b border-border px-4 py-3">
-            <CardTitle className="text-sm font-semibold">Quick actions</CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-2">
-            {quickActions.map((a) => (
-              <Button
-                key={a.label}
-                variant="outline"
-                size="sm"
-                className="justify-start gap-2 text-xs"
-                onClick={() => router.push(a.to)}
-              >
-                <a.icon className="h-3.5 w-3.5 text-primary" /> {a.label}
-              </Button>
-            ))}
-          </CardContent>
-        </Card>
-        <Card className="border-border shadow-sm">
-          <CardHeader className="border-b border-border px-4 py-3">
-            <CardTitle className="text-sm font-semibold">Pending approval queue</CardTitle>
-          </CardHeader>
-          <CardContent className="p-2">
-            {pendingApprovals.length === 0 ? (
-              <p className="px-2 py-4 text-xs text-muted-foreground">Nothing pending — all clear.</p>
-            ) : (
-              pendingApprovals.map((p, i) => (
-                <button
-                  key={i}
-                  onClick={() => router.push(p.link)}
-                  className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-2 text-left hover:bg-blue-soft/50"
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate text-xs font-medium text-foreground">{p.label}</span>
-                    <span className="block truncate text-[11px] text-muted-foreground">{p.sub}</span>
-                  </span>
-                  <Badge variant="outline" className="shrink-0 text-[10px]">
-                    {p.kind}
-                  </Badge>
-                </button>
-              ))
-            )}
-          </CardContent>
-        </Card>
-        <Card className="border-border shadow-sm">
-          <CardHeader className="border-b border-border px-4 py-3">
-            <CardTitle className="text-sm font-semibold">Recent activity</CardTitle>
-          </CardHeader>
-          <CardContent className="max-h-[260px] overflow-y-auto p-4 scrollbar-thin">
-            <Timeline
-              items={data.audit.slice(0, 6).map((a) => ({
-                at: a.timestamp,
-                title: a.action,
-                by: a.user,
-                note: a.record,
-              }))}
-            />
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Card className="border-border shadow-sm">
-          <CardHeader className="border-b border-border px-4 py-3">
+      {/* HR People Milestones, Expiring Docs, Onboarding & Recent Activity */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <Card className="rounded-2xl border-border shadow-sm">
+          <CardHeader className="border-b border-border/70 bg-muted/20 px-4 py-3">
             <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-              <Cake className="h-4 w-4 text-primary" /> Birthdays & anniversaries
+              <Cake className="h-4 w-4 text-primary" /> Birthdays &amp; anniversaries ({currentMonthShort})
             </CardTitle>
           </CardHeader>
           <CardContent className="p-2">
-            {birthdays.length === 0 && (
-              <p className="px-2 py-4 text-xs text-muted-foreground">None this month.</p>
-            )}
-            {birthdays.map(({ e, day, what }) => (
-              <div key={e.id + what} className="flex items-center gap-2.5 rounded-md px-2 py-1.5">
-                <EmployeeAvatar id={e.id} name={e.name} size={26} />
-                <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{e.name}</span>
-                <span className="text-[11px] text-muted-foreground">
-                  Oct {day} · {what}
-                </span>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-        <Card className="border-border shadow-sm">
-          <CardHeader className="border-b border-border px-4 py-3">
-            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-              <CalendarClock className="h-4 w-4 text-primary" /> Probation deadlines
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-2">
-            {probation.length === 0 ? (
-              <EmptyState title="No employees on probation" />
+            {birthdays.length === 0 ? (
+              <p className="px-2 py-4 text-xs text-muted-foreground">None in {currentMonthShort}.</p>
             ) : (
-              probation.map((e) => (
-                <div key={e.id} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5">
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <EmployeeAvatar id={e.id} name={e.name} size={26} />
-                    <span className="min-w-0 truncate text-xs font-medium">{e.name}</span>
-                  </span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground">
-                    {fmtDate(endOfProbation(e.joiningDate, e.probationMonths))}
+              birthdays.map(({ e, day, what }) => (
+                <div key={e.id + what} className="flex items-center gap-2.5 rounded-md px-2 py-1.5">
+                  <EmployeeAvatar id={e.id} name={e.name} size={26} />
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{e.name}</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {currentMonthShort} {day} · {what}
                   </span>
                 </div>
               ))
             )}
           </CardContent>
         </Card>
-        <Card className="border-border shadow-sm">
-          <CardHeader className="border-b border-border px-4 py-3">
+        <Card className="rounded-2xl border-border shadow-sm">
+          <CardHeader className="border-b border-border/70 bg-muted/20 px-4 py-3">
             <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-              <Activity className="h-4 w-4 text-primary" /> Onboarding & exit
+              <CalendarClock className="h-4 w-4 text-primary" /> Probation &amp; Expiring Docs
             </CardTitle>
           </CardHeader>
           <CardContent className="p-2">
+            {probation.length === 0 && expiring.length === 0 ? (
+              <EmptyState title="No probation or expiring docs" />
+            ) : (
+              <>
+                {probation.map((e) => (
+                  <div key={e.id} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5">
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <EmployeeAvatar id={e.id} name={e.name} size={26} />
+                      <span className="min-w-0 truncate text-xs font-medium">{e.name}</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                      {e.joiningDate ? fmtDate(endOfProbation(e.joiningDate, e.probationMonths)) : "Probation"}
+                    </span>
+                  </div>
+                ))}
+                {expiring.map((d) => (
+                  <div key={d.id} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5">
+                    <span className="min-w-0 truncate text-xs font-medium text-amber-700 dark:text-amber-300">
+                      {d.name}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                      Exp {fmtDate(d.expiresAt!)}
+                    </span>
+                  </div>
+                ))}
+              </>
+            )}
+          </CardContent>
+        </Card>
+        <Card className="rounded-2xl border-border shadow-sm">
+          <CardHeader className="border-b border-border/70 bg-muted/20 px-4 py-3">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <Activity className="h-4 w-4 text-primary" /> Onboarding, Exit &amp; Activity
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="max-h-[240px] overflow-y-auto p-3 scrollbar-thin">
             {data.joiners.map((j) => (
-              <div key={j.id} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5">
+              <div key={j.id} className="flex items-center justify-between gap-2 rounded-md px-1 py-1.5">
                 <span className="min-w-0 truncate text-xs font-medium">
                   {j.name} joining {j.department}
                 </span>
@@ -494,13 +752,23 @@ function AdminDashboard() {
               </div>
             ))}
             {data.resignations.map((r) => (
-              <div key={r.id} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5">
+              <div key={r.id} className="flex items-center justify-between gap-2 rounded-md px-1 py-1.5">
                 <span className="min-w-0 truncate text-xs font-medium">
                   {nameOf(data, r.employeeId)} — notice period
                 </span>
                 <StatusBadge status={r.status} />
               </div>
             ))}
+            <div className="mt-2">
+              <Timeline
+                items={data.audit.slice(0, 5).map((a) => ({
+                  at: a.timestamp,
+                  title: a.action,
+                  by: a.user,
+                  note: a.record,
+                }))}
+              />
+            </div>
           </CardContent>
         </Card>
       </div>
