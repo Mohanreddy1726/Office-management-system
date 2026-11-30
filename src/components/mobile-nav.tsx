@@ -42,6 +42,7 @@ export function MobileNavBar() {
   const { session, data, signOut, switchRole, me } = useStore();
   const { isInstallable, isStandalone, promptInstall } = usePwa();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   const currentEmp = me();
   const role = (session?.role || "employee") as Role;
@@ -502,18 +503,24 @@ export function MobileNavBar() {
             {/* Sign Out Button */}
             <div className="pt-1">
               <button
+                type="button"
+                disabled={signingOut}
                 onClick={async () => {
-                  setMoreOpen(false);
-                  signOut();
+                  setSigningOut(true);
                   try {
-                    await fetch("/api/auth/logout", { method: "POST" });
+                    await fetch("/api/auth/logout", {
+                      method: "POST",
+                      cache: "no-store",
+                      credentials: "same-origin",
+                    });
                   } catch {}
-                  router.push("/login");
-                  router.refresh();
+                  signOut();
+                  setMoreOpen(false);
+                  window.location.replace("/login");
                 }}
-                className="w-full flex items-center justify-center gap-2 rounded-xl border border-rose-500/20 bg-rose-500/5 py-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 active:scale-95 transition-transform"
+                className="w-full flex items-center justify-center gap-2 rounded-xl border border-rose-500/20 bg-rose-500/5 py-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-500/10 active:scale-95 transition-transform disabled:opacity-60"
               >
-                <LogOut className="h-4 w-4" /> Sign Out
+                <LogOut className="h-4 w-4" /> {signingOut ? "Signing Out..." : "Sign Out"}
               </button>
             </div>
           </div>

@@ -753,6 +753,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       signOut: () => {
         setAttendanceSynced(false);
         setSession(null);
+        try {
+          if (typeof window !== "undefined") {
+            const raw = window.localStorage.getItem(KEY);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              window.localStorage.setItem(KEY, JSON.stringify({ ...parsed, session: null }));
+            }
+          }
+        } catch {}
       },
       switchRole: (role, targetUser) => {
         setSession((prev) => {

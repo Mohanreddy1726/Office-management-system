@@ -218,13 +218,16 @@ function ProfileArea({ collapsed }: { collapsed: boolean }) {
   };
 
   const handleSignOut = async () => {
-    signOut();
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        cache: "no-store",
+        credentials: "same-origin",
+      });
     } catch {}
+    signOut();
     toast.info("Signed out");
-    router.push("/login");
-    router.refresh();
+    window.location.replace("/login");
   };
 
   const menu = (
@@ -573,12 +576,15 @@ function UserMenu() {
         <DropdownMenuItem
           className="text-rose-600 focus:bg-rose-500/10"
           onClick={async () => {
-            signOut();
             try {
-              await fetch("/api/auth/logout", { method: "POST" });
+              await fetch("/api/auth/logout", {
+                method: "POST",
+                cache: "no-store",
+                credentials: "same-origin",
+              });
             } catch {}
-            router.push("/login");
-            router.refresh();
+            signOut();
+            window.location.replace("/login");
           }}
         >
           Sign out
