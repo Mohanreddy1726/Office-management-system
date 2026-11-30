@@ -288,6 +288,7 @@ export async function POST(req: NextRequest) {
       const employee = await Employee.create({
         employeeId: nextId,
         name: body.name.trim(),
+        avatarUrl: typeof body.avatarUrl === "string" && body.avatarUrl.trim() ? body.avatarUrl.trim() : undefined,
         email: primaryEmail,
         workEmail,
         personalEmail,
@@ -578,6 +579,7 @@ export async function PATCH(req: NextRequest) {
       }
       setOptionalString("branch", patch.branch);
       setOptionalString("employmentType", patch.employmentType);
+      setOptionalString("avatarUrl", patch.avatarUrl);
       setOptionalString("joiningDate", patch.joiningDate);
       setOptionalString("dateOfBirth", patch.dob);
       setOptionalString("gender", patch.gender);

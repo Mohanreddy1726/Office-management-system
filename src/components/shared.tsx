@@ -1,9 +1,10 @@
 "use client";
 
 // Shared reusable primitives for every RenDesk module page.
-import { type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { statusTone, initials, avatarColor, type BadgeTone } from "@/lib/format";
+import { useOptionalStore } from "@/lib/data/store";
 import { AlertTriangle } from "lucide-react";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -27,10 +28,43 @@ export function StatusBadge({ status, className }: { status: string; className?:
   );
 }
 
-export function EmployeeAvatar({ id, name, size = 32 }: { id: string; name: string; size?: number }) {
+export function EmployeeAvatar({
+  id,
+  name,
+  size = 32,
+  avatarUrl,
+  className,
+}: {
+  id: string;
+  name: string;
+  size?: number;
+  avatarUrl?: string;
+  className?: string;
+}) {
+  const store = useOptionalStore();
+  const resolvedUrl = avatarUrl || store?.data.employees.find((e) => e.id === id)?.avatarUrl;
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [resolvedUrl]);
+
+  if (resolvedUrl && !imgFailed) {
+    return (
+      <img
+        src={resolvedUrl}
+        alt={name}
+        title={name}
+        onError={() => setImgFailed(true)}
+        className={cn("inline-block shrink-0 rounded-full object-cover ring-1 ring-border/40", className)}
+        style={{ width: size, height: size }}
+      />
+    );
+  }
+
   return (
     <span
-      className="inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white"
+      className={cn("inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white", className)}
       style={{ width: size, height: size, backgroundColor: avatarColor(id), fontSize: size * 0.38 }}
       title={name}
     >

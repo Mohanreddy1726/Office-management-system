@@ -17,6 +17,7 @@ export type EmploymentStatus = "Active" | "Probation" | "Pending Verification" |
 export interface Employee {
   id: string;
   name: string;
+  avatarUrl?: string;
   workEmail: string;
   personalEmail: string;
   phone: string;

@@ -6,9 +6,10 @@ import {
   Users, UserCheck, CalendarCheck2, Plane, ClipboardList, HandCoins, UserPlus, Activity,
   Cake, FileClock, Building2, Plus, Upload, FileText, BadgeCheck, Wallet, CalendarClock,
   Briefcase, Package, Megaphone, Bell, Send, LogOut, CalendarDays, Fingerprint, Clock,
-  Eye, EyeOff, ChevronRight, CheckCircle2, ShieldCheck, AlertTriangle,
+  Eye, EyeOff, ChevronRight, CheckCircle2, ShieldCheck, AlertTriangle, Search,
 } from "lucide-react";
 import { useStore } from "@/lib/data/store";
+import type { Employee } from "@/lib/data/types";
 import { TODAY, CURRENT_PERIOD } from "@/lib/data/seed";
 import { KpiCard, PageHeader, ChartCard, StatusBadge, EmployeeAvatar, EmptyState, Timeline } from "@/components/shared";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -261,37 +262,6 @@ function AdminDashboard() {
         .slice(0, 8),
     [todayAtt]
   );
-
-  const currentMonthIdx = useMemo(() => {
-    const d = new Date(realTodayIso + "T00:00:00Z");
-    return Number.isNaN(d.getTime()) ? new Date().getUTCMonth() : d.getUTCMonth();
-  }, [realTodayIso]);
-
-  const currentMonthShort = useMemo(() => {
-    const d = new Date(realTodayIso + "T00:00:00Z");
-    return Number.isNaN(d.getTime())
-      ? "Month"
-      : d.toLocaleDateString("en-IN", { month: "short", timeZone: "UTC" });
-  }, [realTodayIso]);
-
-  const birthdays = useMemo(() => {
-    const isThisMonth = (d?: string) => {
-      if (!d) return false;
-      const dt = new Date(d + "T00:00:00Z");
-      return !Number.isNaN(dt.getTime()) && dt.getUTCMonth() === currentMonthIdx;
-    };
-    const bdays = emps
-      .filter((e) => isThisMonth(e.dob))
-      .map((e) => ({ e, day: new Date(e.dob + "T00:00:00Z").getUTCDate(), what: "Birthday" }));
-    const annivs = emps
-      .filter((e) => isThisMonth(e.joiningDate))
-      .map((e) => ({
-        e,
-        day: new Date(e.joiningDate + "T00:00:00Z").getUTCDate(),
-        what: "Work anniversary",
-      }));
-    return [...bdays, ...annivs].sort((a, b) => a.day - b.day).slice(0, 6);
-  }, [emps, currentMonthIdx]);
 
   const expiring = useMemo(
     () =>
@@ -678,28 +648,7 @@ function AdminDashboard() {
 
       {/* HR People Milestones, Expiring Docs, Onboarding & Recent Activity */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Card className="rounded-2xl border-border shadow-sm">
-          <CardHeader className="border-b border-border/70 bg-muted/20 px-4 py-3">
-            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-              <Cake className="h-4 w-4 text-primary" /> Birthdays &amp; anniversaries ({currentMonthShort})
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-2">
-            {birthdays.length === 0 ? (
-              <p className="px-2 py-4 text-xs text-muted-foreground">None in {currentMonthShort}.</p>
-            ) : (
-              birthdays.map(({ e, day, what }) => (
-                <div key={e.id + what} className="flex items-center gap-2.5 rounded-md px-2 py-1.5">
-                  <EmployeeAvatar id={e.id} name={e.name} size={26} />
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{e.name}</span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {currentMonthShort} {day} · {what}
-                  </span>
-                </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
+        <AllEmployeeBirthdaysCard employees={data.employees} todayIso={realTodayIso} />
         <Card className="rounded-2xl border-border shadow-sm">
           <CardHeader className="border-b border-border/70 bg-muted/20 px-4 py-3">
             <CardTitle className="flex items-center gap-2 text-sm font-semibold">
@@ -784,6 +733,241 @@ function endOfProbation(joining: string, months: number) {
 
 function nameOf(d: { employees: { id: string; name: string }[] }, id: string) {
   return d.employees.find((e) => e.id === id)?.name ?? id;
+}
+
+function AllEmployeeBirthdaysCard({
+  employees,
+  todayIso,
+  layout = "list",
+}: {
+  employees: Employee[];
+  todayIso: string;
+  layout?: "list" | "grid";
+}) {
+  const [filterMode, setFilterMode] = useState<"all" | "month">("all");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const { rows, todayCount, thisMonthCount, currentMonthLabel } = useMemo(() => {
+    const todayDate = new Date(todayIso + "T00:00:00Z");
+    const baseToday = Number.isNaN(todayDate.getTime()) ? new Date() : todayDate;
+    const ty = baseToday.getUTCFullYear();
+    const tm = baseToday.getUTCMonth();
+    const td = baseToday.getUTCDate();
+    const todayMidnight = Date.UTC(ty, tm, td);
+    const monthLabel = new Date(Date.UTC(ty, tm, 1)).toLocaleDateString("en-IN", {
+      month: "short",
+      timeZone: "UTC",
+    });
+
+    type BirthdayItem = {
+      emp: Employee;
+      hasDob: boolean;
+      dateLabel: string;
+      daysUntil: number;
+      isThisMonth: boolean;
+    };
+
+    const items: BirthdayItem[] = employees
+      .filter((e) => e.status !== "Inactive" && e.status !== "Resigned")
+      .map((emp) => {
+        const rawDob = (emp.dob || "").trim().slice(0, 10);
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawDob);
+        if (!m) {
+          return {
+            emp,
+            hasDob: false,
+            dateLabel: "DOB not set",
+            daysUntil: Number.MAX_SAFE_INTEGER,
+            isThisMonth: false,
+          };
+        }
+        const bMonth = Number(m[2]) - 1;
+        const bDay = Number(m[3]);
+        if (bMonth < 0 || bMonth > 11 || bDay < 1 || bDay > 31) {
+          return {
+            emp,
+            hasDob: false,
+            dateLabel: "DOB not set",
+            daysUntil: Number.MAX_SAFE_INTEGER,
+            isThisMonth: false,
+          };
+        }
+
+        let nextTs = Date.UTC(ty, bMonth, bDay);
+        if (nextTs < todayMidnight) {
+          nextTs = Date.UTC(ty + 1, bMonth, bDay);
+        }
+        const daysUntil = Math.round((nextTs - todayMidnight) / 86400000);
+        const dateLabel = new Date(Date.UTC(2000, bMonth, bDay)).toLocaleDateString("en-IN", {
+          day: "numeric",
+          month: "short",
+          timeZone: "UTC",
+        });
+
+        return {
+          emp,
+          hasDob: true,
+          dateLabel,
+          daysUntil,
+          isThisMonth: bMonth === tm,
+        };
+      })
+      .sort((a, b) => {
+        if (a.daysUntil !== b.daysUntil) return a.daysUntil - b.daysUntil;
+        return a.emp.name.localeCompare(b.emp.name);
+      });
+
+    return {
+      rows: items,
+      todayCount: items.filter((i) => i.hasDob && i.daysUntil === 0).length,
+      thisMonthCount: items.filter((i) => i.hasDob && i.isThisMonth).length,
+      currentMonthLabel: monthLabel,
+    };
+  }, [employees, todayIso]);
+
+  const visibleRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return rows.filter((item) => {
+      if (filterMode === "month" && !item.isThisMonth) return false;
+      if (!q) return true;
+      return (
+        item.emp.name.toLowerCase().includes(q) ||
+        (item.emp.department || "").toLowerCase().includes(q) ||
+        item.dateLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [rows, filterMode, searchQuery]);
+
+  return (
+    <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
+      <CardHeader className="space-y-2 border-b border-border/70 bg-muted/20 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+            <Cake className="h-4 w-4 text-primary" />
+            <span>Employee Birthdays</span>
+            <Badge variant="secondary" className="px-1.5 py-0 text-[10px] font-semibold">
+              {rows.length}
+            </Badge>
+            {todayCount > 0 && (
+              <Badge className="bg-rose-500/15 px-1.5 py-0 text-[10px] font-semibold text-rose-600 hover:bg-rose-500/15 dark:text-rose-400">
+                {todayCount} Today
+              </Badge>
+            )}
+          </CardTitle>
+
+          <div className="inline-flex items-center rounded-lg border border-border bg-background/80 p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setFilterMode("all")}
+              className={`rounded-md px-2 py-0.5 font-medium transition ${
+                filterMode === "all"
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              All ({rows.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode("month")}
+              className={`rounded-md px-2 py-0.5 font-medium transition ${
+                filterMode === "month"
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {currentMonthLabel} ({thisMonthCount})
+            </button>
+          </div>
+        </div>
+
+        {rows.length > 6 && (
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search employee or month (e.g. Nov)..."
+              className="h-8 w-full rounded-lg border border-border bg-background pl-8 pr-3 text-xs outline-none transition focus:border-primary"
+            />
+          </div>
+        )}
+      </CardHeader>
+
+      <CardContent className="max-h-[280px] overflow-y-auto p-3 scrollbar-thin">
+        {visibleRows.length === 0 ? (
+          <p className="py-6 text-center text-xs text-muted-foreground">
+            {filterMode === "month"
+              ? `No employee birthdays in ${currentMonthLabel}.`
+              : "No matching employees found."}
+          </p>
+        ) : (
+          <div
+            className={
+              layout === "grid"
+                ? "grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+                : "space-y-1.5"
+            }
+          >
+            {visibleRows.map(({ emp, hasDob, dateLabel, daysUntil, isThisMonth }) => {
+              const isToday = hasDob && daysUntil === 0;
+              const isTomorrow = hasDob && daysUntil === 1;
+              return (
+                <div
+                  key={emp.id}
+                  className={`flex items-center justify-between gap-2.5 rounded-xl border px-2.5 py-2 transition ${
+                    isToday
+                      ? "border-rose-300/70 bg-rose-500/5 dark:border-rose-500/30"
+                      : isThisMonth
+                      ? "border-primary/20 bg-primary/[0.03]"
+                      : "border-border/60 bg-background/60"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <EmployeeAvatar id={emp.id} name={emp.name} avatarUrl={emp.avatarUrl} size={30} />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-foreground">{emp.name}</p>
+                      <p className="truncate text-[10px] text-muted-foreground">
+                        {[emp.department, emp.branch].filter(Boolean).join(" · ") || emp.designation}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 text-right">
+                    <p
+                      className={`text-[11px] font-semibold ${
+                        isToday
+                          ? "text-rose-600 dark:text-rose-400"
+                          : hasDob
+                          ? "text-foreground"
+                          : "text-muted-foreground"
+                      }`}
+                    >
+                      {dateLabel}
+                    </p>
+                    {hasDob && (
+                      <span
+                        className={`inline-block rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                          isToday
+                            ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                            : isTomorrow
+                            ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                            : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {isToday ? "Today" : isTomorrow ? "Tomorrow" : `In ${daysUntil}d`}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
 }
 
 /* ---------- Manager dashboard ---------- */
@@ -1336,6 +1520,9 @@ function ManagerDashboard() {
           </CardContent>
         </Card>
       </div>
+
+      {/* All Employee Birthdays */}
+      <AllEmployeeBirthdaysCard employees={data.employees} todayIso={realTodayIso} layout="grid" />
     </div>
   );
 }

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useStore } from "@/lib/data/store";
 import { BRANCHES, DEPARTMENTS } from "@/lib/data/departments";
-import { PageHeader, KpiCard, Field } from "@/components/shared";
+import { PageHeader, KpiCard, Field, EmployeeAvatar } from "@/components/shared";
 import { DataTable, exportCsv, type Column } from "@/components/data-table";
 import { StatusBadge } from "@/components/shared";
 import type { Employee, Role } from "@/lib/data/types";
@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { fmtDate, inr, tenure, initials } from "@/lib/format";
 import { AppShell } from "@/components/shell";
 import { DeleteEmployeeDialog } from "@/components/employees/DeleteEmployeeDialog";
+import { AvatarUploadField } from "@/components/employees/AvatarUploadField";
 import {
   Download, Plus, Users, LayoutGrid, List, Mail, Phone, Building2,
   ArrowUpRight, Key, Trash2, BarChart3, Activity, Shield, CheckCircle2,
@@ -115,11 +116,13 @@ export default function EmployeesPage() {
       sortValue: (r) => r.name,
       render: (r) => (
         <span className="flex items-center gap-2.5">
-          <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 font-semibold text-white text-xs shadow-sm"
-          >
-            {initials(r.name)}
-          </span>
+          <EmployeeAvatar
+            id={r.id}
+            name={r.name}
+            avatarUrl={r.avatarUrl}
+            size={32}
+            className="rounded-lg shadow-sm"
+          />
           <span>
             <span className="block font-medium text-foreground">{r.name}</span>
             <span className="block text-[11px] text-muted-foreground">{r.id}</span>
@@ -607,14 +610,24 @@ function EmployeeCard({
           <div className="flex items-start gap-3">
             {/* Square Avatar with Status Indicator Dot */}
             <div className="relative shrink-0">
-              <div
-                className="flex h-12 w-12 items-center justify-center rounded-2xl font-bold text-white shadow-sm text-base"
-                style={{
-                  background: getAvatarGradient(emp.id),
-                }}
-              >
-                {initials(emp.name)}
-              </div>
+              {emp.avatarUrl ? (
+                <EmployeeAvatar
+                  id={emp.id}
+                  name={emp.name}
+                  avatarUrl={emp.avatarUrl}
+                  size={48}
+                  className="rounded-2xl shadow-sm"
+                />
+              ) : (
+                <div
+                  className="flex h-12 w-12 items-center justify-center rounded-2xl font-bold text-white shadow-sm text-base"
+                  style={{
+                    background: getAvatarGradient(emp.id),
+                  }}
+                >
+                  {initials(emp.name)}
+                </div>
+              )}
               <span
                 className={cn(
                   "absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full ring-2 ring-card",
@@ -945,6 +958,7 @@ function AddEmployeeDialog({
   const [submitting, setSubmitting] = useState(false);
 
   // 1. Personal Details
+  const [avatarUrl, setAvatarUrl] = useState("");
   const [name, setName] = useState("");
   const [dob, setDob] = useState("");
   const [gender, setGender] = useState("");
@@ -1022,6 +1036,7 @@ function AddEmployeeDialog({
 
   const resetForm = () => {
     setActiveTab("personal");
+    setAvatarUrl("");
     setName("");
     setDob("");
     setGender("");
@@ -1107,6 +1122,7 @@ function AddEmployeeDialog({
     try {
       await onSubmit({
         name: name.trim(),
+        avatarUrl: avatarUrl || undefined,
         workEmail: emailToUse,
         personalEmail: personalEmail.trim(),
         phone: phone.trim(),
@@ -1217,6 +1233,12 @@ function AddEmployeeDialog({
         {/* Tab 1: Personal Details */}
         {activeTab === "personal" && (
           <div className="space-y-4 py-2">
+            <AvatarUploadField
+              value={avatarUrl}
+              onChange={setAvatarUrl}
+              name={name}
+              disabled={submitting}
+            />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="Full Legal Name" required>
                 <Input

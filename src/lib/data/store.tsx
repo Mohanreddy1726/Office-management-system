@@ -524,6 +524,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             return {
               id,
               name: dbEmp.name || "",
+              avatarUrl: dbEmp.avatarUrl || undefined,
               workEmail: dbEmp.workEmail ?? dbEmp.email ?? "",
               personalEmail: dbEmp.personalEmail ?? "",
               phone: dbEmp.phone ?? "",
@@ -1726,4 +1727,8 @@ export function useStore(): Store {
   const s = useContext(Ctx);
   if (!s) throw new Error("useStore outside StoreProvider");
   return s;
+}
+
+export function useOptionalStore(): Store | null {
+  return useContext(Ctx);
 }

@@ -33,6 +33,7 @@ import { ArrowLeft, Mail, Phone, MapPin, Pencil, GraduationCap, Briefcase, Landm
 import type { Employee, EmploymentStatus } from "@/lib/data/types";
 import { AppShell } from "@/components/shell";
 import { DeleteEmployeeDialog } from "@/components/employees/DeleteEmployeeDialog";
+import { AvatarUploadField } from "@/components/employees/AvatarUploadField";
 
 export default function EmployeeDetailPage() {
   const params = useParams();
@@ -636,6 +637,7 @@ function EditDialog({
   const { data } = useStore();
   const [saving, setSaving] = useState(false);
   const [tab, setTab] = useState<"personal" | "job" | "edu" | "bank">("personal");
+  const [avatarUrl, setAvatarUrl] = useState(e.avatarUrl || "");
   const [dob, setDob] = useState(e.dob || "");
   const [gender, setGender] = useState(e.gender || "");
   const [bloodGroup, setBloodGroup] = useState(e.bloodGroup || "");
@@ -706,8 +708,16 @@ function EditDialog({
         </div>
 
         {tab === "personal" && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Date of Birth">
+          <div className="space-y-3">
+            <AvatarUploadField
+              value={avatarUrl}
+              onChange={setAvatarUrl}
+              name={e.name}
+              employeeId={e.id}
+              disabled={saving}
+            />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Date of Birth">
               <Input type="date" value={dob} onChange={(x) => setDob(x.target.value)} />
             </Field>
             <Field label="Gender">
@@ -735,6 +745,7 @@ function EditDialog({
               <Field label="Residential Address">
                 <Input value={address} onChange={(x) => setAddress(x.target.value)} placeholder="Current residential address" />
               </Field>
+            </div>
             </div>
           </div>
         )}
@@ -842,6 +853,7 @@ function EditDialog({
               try {
                 const annualNum = Number(annualCTC) || 0;
                 await onSave({
+                  avatarUrl: avatarUrl || "",
                   dob,
                   gender: gender || "",
                   bloodGroup: bloodGroup || "",
