@@ -192,7 +192,13 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Invalid check-out time format." }, { status: 400 });
       }
       if (inMins === null && outMins === null) {
-        return NextResponse.json({ error: "Provide at least Check-In or Check-Out time." }, { status: 400 });
+        return NextResponse.json({ error: "Provide Check-In or Check-Out time." }, { status: 400 });
+      }
+      if (inMins !== null && outMins !== null) {
+        return NextResponse.json(
+          { error: "Please submit either Check-In or Check-Out one at a time." },
+          { status: 400 }
+        );
       }
 
       const actorName = session?.name || role;

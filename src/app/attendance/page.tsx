@@ -2025,8 +2025,8 @@ function ManualBiometricDialog({
   const todayIso = getTodayIso();
   const [empId, setEmpId] = useState<string>("");
   const [date, setDate] = useState<string>(defaultDate || todayIso);
-  const [inT, setInT] = useState<string>("10:00");
-  const [outT, setOutT] = useState<string>("18:30");
+  const [punchType, setPunchType] = useState<"checkIn" | "checkOut">("checkIn");
+  const [punchTime, setPunchTime] = useState<string>("10:00");
   const [reason, setReason] = useState<string>("");
   const [saving, setSaving] = useState(false);
 
@@ -2047,20 +2047,34 @@ function ManualBiometricDialog({
 
   useEffect(() => {
     if (!open) return;
-    if (existingRec) {
-      setInT(toTimeInputValue(existingRec.checkIn) || "");
-      setOutT(toTimeInputValue(existingRec.checkOut) || "");
+    if (existingRec?.checkIn && !existingRec?.checkOut) {
+      setPunchType("checkOut");
     } else {
-      setInT("10:00");
-      setOutT("18:30");
+      setPunchType("checkIn");
     }
-  }, [open, existingRec]);
+  }, [open, empId, date, existingRec]);
 
-  const inMins = inT ? parseTimeToMinutes(inT) : null;
-  const outMins = outT ? parseTimeToMinutes(outT) : null;
-  const hasAnyTime = inMins !== null || outMins !== null;
-  const invalidOrder = inMins !== null && outMins !== null && outMins <= inMins;
-  const canSubmit = Boolean(empId && date && hasAnyTime && !invalidOrder && !saving);
+  useEffect(() => {
+    if (!open) return;
+    if (punchType === "checkIn") {
+      setPunchTime(toTimeInputValue(existingRec?.checkIn) || "10:00");
+    } else {
+      setPunchTime(toTimeInputValue(existingRec?.checkOut) || "18:30");
+    }
+  }, [open, punchType, existingRec]);
+
+  const timeMins = punchTime ? parseTimeToMinutes(punchTime) : null;
+  const existingInMins = existingRec?.checkIn ? parseTimeToMinutes(existingRec.checkIn) : null;
+  const existingOutMins = existingRec?.checkOut ? parseTimeToMinutes(existingRec.checkOut) : null;
+
+  const conflictError =
+    timeMins !== null && punchType === "checkOut" && existingInMins !== null && timeMins <= existingInMins
+      ? `Must be after existing Check-In (${existingRec?.checkIn})`
+      : timeMins !== null && punchType === "checkIn" && existingOutMins !== null && timeMins >= existingOutMins
+      ? `Must be before existing Check-Out (${existingRec?.checkOut})`
+      : undefined;
+
+  const canSubmit = Boolean(empId && date && timeMins !== null && !conflictError && !saving);
 
   const handleSave = async () => {
     if (!canSubmit) return;
@@ -2073,9 +2087,9 @@ function ManualBiometricDialog({
           action: "manual_biometric",
           employeeId: empId,
           date,
-          checkIn: inT || undefined,
-          checkOut: outT || undefined,
-          reason: reason.trim() || "Manual biometric fallback entry",
+          checkIn: punchType === "checkIn" ? punchTime : undefined,
+          checkOut: punchType === "checkOut" ? punchTime : undefined,
+          reason: reason.trim() || `Manual ${punchType === "checkIn" ? "Check-In" : "Check-Out"} biometric entry`,
         }),
       });
       const json = await res.json();
@@ -2103,7 +2117,7 @@ function ManualBiometricDialog({
             <div>
               <DialogTitle className="text-base font-bold">Add Manual Biometric Record</DialogTitle>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Record or complete Check-In / Check-Out when biometric sync misses a punch.
+                Select an employee and add either Check-In or Check-Out when biometric sync fails.
               </p>
             </div>
           </div>
@@ -2111,7 +2125,7 @@ function ManualBiometricDialog({
 
         <div className="grid grid-cols-2 gap-3 py-2 text-xs">
           <div className="col-span-2">
-            <Field label="Select Employee" required hint="Select staff member to add or update punch">
+            <Field label="Select Employee" required hint="Select staff member first">
               <Sel
                 value={empId}
                 onChange={setEmpId}
@@ -2144,55 +2158,45 @@ function ManualBiometricDialog({
             </Field>
           </div>
 
-          <Field label="Check-In Time" hint="Leave blank for check-out only">
-            <div className="flex items-center gap-1">
-              <Input
-                type="time"
-                value={inT}
-                onChange={(e) => setInT(e.target.value)}
-                className="h-9"
-              />
-              {inT && (
+          <div className="col-span-2">
+            <Field label="Punch Type" required hint="Record either Check-In or Check-Out">
+              <div className="grid grid-cols-2 gap-2">
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant={punchType === "checkIn" ? "default" : "outline"}
                   size="sm"
-                  className="h-9 px-2 text-xs text-muted-foreground"
-                  onClick={() => setInT("")}
-                  title="Clear Check-In"
+                  className="h-9 text-xs font-semibold"
+                  onClick={() => setPunchType("checkIn")}
                 >
-                  <X className="h-3.5 w-3.5" />
+                  Check-In
                 </Button>
-              )}
-            </div>
-          </Field>
+                <Button
+                  type="button"
+                  variant={punchType === "checkOut" ? "default" : "outline"}
+                  size="sm"
+                  className="h-9 text-xs font-semibold"
+                  onClick={() => setPunchType("checkOut")}
+                >
+                  Check-Out
+                </Button>
+              </div>
+            </Field>
+          </div>
 
-          <Field
-            label="Check-Out Time"
-            hint="Leave blank for check-in only"
-            error={invalidOrder ? "Must be after check-in" : undefined}
-          >
-            <div className="flex items-center gap-1">
+          <div className="col-span-2">
+            <Field
+              label={punchType === "checkIn" ? "Check-In Time" : "Check-Out Time"}
+              required
+              error={conflictError}
+            >
               <Input
                 type="time"
-                value={outT}
-                onChange={(e) => setOutT(e.target.value)}
+                value={punchTime}
+                onChange={(e) => setPunchTime(e.target.value)}
                 className="h-9"
               />
-              {outT && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-9 px-2 text-xs text-muted-foreground"
-                  onClick={() => setOutT("")}
-                  title="Clear Check-Out"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              )}
-            </div>
-          </Field>
+            </Field>
+          </div>
 
           <div className="col-span-2">
             <Field label="Reason / Remarks (optional)" hint="Recorded in attendance audit trail">
@@ -2222,7 +2226,9 @@ function ManualBiometricDialog({
             onClick={handleSave}
             className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
           >
-            {saving ? "Saving..." : "Save Biometric Record"}
+            {saving
+              ? "Saving..."
+              : `Save ${punchType === "checkIn" ? "Check-In" : "Check-Out"}`}
           </Button>
         </DialogFooter>
       </DialogContent>
