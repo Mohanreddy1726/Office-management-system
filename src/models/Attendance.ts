@@ -27,6 +27,8 @@ export interface IAttendance extends Document {
     reviewedAt?: Date;
   };
   deviceUsed?: string;
+  source?: "Biometric" | "Manual" | "CSV Import";
+  exception?: string;
   branch: string;
   createdAt: Date;
   updatedAt: Date;
@@ -69,6 +71,12 @@ const AttendanceSchema = new Schema<IAttendance>(
       reviewedAt: { type: Date },
     },
     deviceUsed: { type: String },
+    source: {
+      type: String,
+      enum: ["Biometric", "Manual", "CSV Import"],
+      default: "Biometric",
+    },
+    exception: { type: String },
     branch: { type: String, default: "Headquarters" },
   },
   { timestamps: true }

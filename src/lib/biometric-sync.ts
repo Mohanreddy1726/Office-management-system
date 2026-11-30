@@ -26,6 +26,64 @@ export function getISTDateComponents(date: Date) {
   return { dateStr, timeStr, hour24, minute };
 }
 
+/**
+ * Summarizes an array of punch timestamps for a single IST day.
+ * If only one punch exists:
+ * - At/after 14:00 IST -> treated as evening Check-Out with missed Check-In (`Half-day`, `exception: "Missed Check-In"`).
+ * - Before 14:00 IST -> treated as Check-In; past days without Check-Out are flagged `Missed Check-Out`.
+ */
+export function summarizeDayPunches(
+  rawPunches: Date[],
+  dateStr: string,
+  todayDateStr: string = getISTDateComponents(new Date()).dateStr
+): {
+  checkIn: string | null;
+  checkOut: string | null;
+  totalHours: number;
+  status: "Present" | "Late" | "Half-day";
+  exception: string;
+} {
+  const punches = [...rawPunches].sort((a, b) => a.getTime() - b.getTime());
+  const first = punches[0];
+  const last = punches[punches.length - 1];
+  const firstComp = getISTDateComponents(first);
+
+  if (punches.length > 1) {
+    const checkIn = firstComp.timeStr;
+    const checkOut = getISTDateComponents(last).timeStr;
+    const totalHours = Math.round(((last.getTime() - first.getTime()) / (1000 * 60 * 60)) * 10) / 10;
+    const loginClass = classifyLoginTime(checkIn);
+    let status: "Present" | "Late" | "Half-day" =
+      loginClass.status === "Half Day" ? "Half-day" : loginClass.status;
+    if (totalHours > 0 && totalHours < 4.5) {
+      status = "Half-day";
+    }
+    return { checkIn, checkOut, totalHours, status, exception: "" };
+  }
+
+  const singleMins = firstComp.hour24 * 60 + firstComp.minute;
+  if (singleMins >= 14 * 60) {
+    return {
+      checkIn: null,
+      checkOut: firstComp.timeStr,
+      totalHours: 0,
+      status: "Half-day",
+      exception: "Missed Check-In",
+    };
+  }
+
+  const loginClass = classifyLoginTime(firstComp.timeStr);
+  const status: "Present" | "Late" | "Half-day" =
+    loginClass.status === "Half Day" ? "Half-day" : loginClass.status;
+  return {
+    checkIn: firstComp.timeStr,
+    checkOut: null,
+    totalHours: 0,
+    status,
+    exception: dateStr < todayDateStr ? "Missed Check-Out" : "",
+  };
+}
+
 function checkTcpPort(host: string, port: number, timeoutMs = 1500): Promise<boolean> {
   return new Promise((resolve) => {
     const sock = net.createConnection({ host, port, timeout: timeoutMs }, () => {
@@ -101,28 +159,10 @@ export async function reconcileEmployeePunches(
     dayGroups.get(dateStr)!.push(d);
   }
 
+  const todayIst = getISTDateComponents(new Date()).dateStr;
   const bulkOps: any[] = [];
   for (const [dateStr, punches] of dayGroups.entries()) {
-    punches.sort((a, b) => a.getTime() - b.getTime());
-    const first = punches[0];
-    const last = punches[punches.length - 1];
-
-    const firstComp = getISTDateComponents(first);
-    const checkInTime = firstComp.timeStr;
-    const hasMultiplePunches = punches.length > 1;
-    const checkOutTime = hasMultiplePunches ? getISTDateComponents(last).timeStr : null;
-
-    let totalHours = 0;
-    if (hasMultiplePunches) {
-      const diffMs = last.getTime() - first.getTime();
-      totalHours = Math.round((diffMs / (1000 * 60 * 60)) * 10) / 10;
-    }
-
-    const loginClass = classifyLoginTime(checkInTime);
-    let status = loginClass.status === "Half Day" ? "Half-day" : loginClass.status;
-    if (totalHours > 0 && totalHours < 4.5 && hasMultiplePunches) {
-      status = "Half-day";
-    }
+    const summary = summarizeDayPunches(punches, dateStr, todayIst);
 
     bulkOps.push({
       updateOne: {
@@ -134,10 +174,12 @@ export async function reconcileEmployeePunches(
             department: employee.department || "Operations",
             branch: employee.branch || "Headquarters",
             date: dateStr,
-            checkIn: checkInTime,
-            checkOut: checkOutTime,
-            totalHours,
-            status,
+            checkIn: summary.checkIn,
+            checkOut: summary.checkOut,
+            totalHours: summary.totalHours,
+            status: summary.status,
+            exception: summary.exception || undefined,
+            source: "Biometric",
             confirmation: "Confirmed",
             deviceUsed: "eSSL K30 Pro - Main Office",
             updatedAt: new Date(),
@@ -201,29 +243,10 @@ export async function reconcileAllActiveMappings(): Promise<{ processedPunches: 
     dayGroups.get(key)!.punches.push(d);
   }
 
+  const todayIst = getISTDateComponents(new Date()).dateStr;
   const bulkOps: any[] = [];
   for (const item of dayGroups.values()) {
-    item.punches.sort((a, b) => a.getTime() - b.getTime());
-    const first = item.punches[0];
-    const last = item.punches[item.punches.length - 1];
-
-    const firstComp = getISTDateComponents(first);
-    const checkInTime = firstComp.timeStr;
-    const hasMultiplePunches = item.punches.length > 1;
-    const checkOutTime = hasMultiplePunches ? getISTDateComponents(last).timeStr : null;
-
-    let totalHours = 0;
-    if (hasMultiplePunches) {
-      const diffMs = last.getTime() - first.getTime();
-      totalHours = Math.round((diffMs / (1000 * 60 * 60)) * 10) / 10;
-    }
-
-    const loginClass = classifyLoginTime(checkInTime);
-    let status = loginClass.status === "Half Day" ? "Half-day" : loginClass.status;
-    if (totalHours > 0 && totalHours < 4.5 && hasMultiplePunches) {
-      status = "Half-day";
-    }
-
+    const summary = summarizeDayPunches(item.punches, item.date, todayIst);
     const emp = empMap.get(item.employeeId);
 
     bulkOps.push({
@@ -236,10 +259,12 @@ export async function reconcileAllActiveMappings(): Promise<{ processedPunches: 
             department: emp?.department || "Operations",
             branch: emp?.branch || "Headquarters",
             date: item.date,
-            checkIn: checkInTime,
-            checkOut: checkOutTime,
-            totalHours,
-            status,
+            checkIn: summary.checkIn,
+            checkOut: summary.checkOut,
+            totalHours: summary.totalHours,
+            status: summary.status,
+            exception: summary.exception || undefined,
+            source: "Biometric",
             confirmation: "Confirmed",
             deviceUsed: "eSSL K30 Pro - Main Office",
             updatedAt: new Date(),
@@ -401,36 +426,53 @@ export async function syncLiveBiometricHardware(
       existingAttDocs.map((doc: any) => [`${doc.employeeId}_${doc.date}`, doc])
     );
 
+    const todayIst = getISTDateComponents(new Date()).dateStr;
     const bulkOps: any[] = [];
     for (const item of groups.values()) {
-      item.punches.sort((a, b) => a.getTime() - b.getTime());
-      const first = item.punches[0];
-      const last = item.punches[item.punches.length - 1];
-
-      const firstComp = getISTDateComponents(first);
-      const checkInTime = firstComp.timeStr;
-      const hasMultiplePunches = item.punches.length > 1;
-      const checkOutTime = hasMultiplePunches ? getISTDateComponents(last).timeStr : null;
-
-      let totalHours = 0;
-      if (hasMultiplePunches) {
-        const diffMs = last.getTime() - first.getTime();
-        totalHours = Math.round((diffMs / (1000 * 60 * 60)) * 10) / 10;
-      }
-
-      const loginClass = classifyLoginTime(checkInTime);
-      let status = loginClass.status === "Half Day" ? "Half-day" : loginClass.status;
-      if (totalHours > 0 && totalHours < 4.5 && hasMultiplePunches) {
-        status = "Half-day";
-      }
-
+      const summary = summarizeDayPunches(item.punches, item.date, todayIst);
       const existing = existingAttMap.get(`${item.employeeId}_${item.date}`);
+
+      // Preserve manual overrides entered by HR/Manager/Super Admin
+      let finalCheckIn = summary.checkIn;
+      let finalCheckOut = summary.checkOut;
+      let finalHours = summary.totalHours;
+      let finalStatus = summary.status;
+      let finalException = summary.exception;
+      let finalSource: "Biometric" | "Manual" = "Biometric";
+      let finalDevice = dev?.name || "eSSL K30 Pro - Main Office";
+
+      if (existing?.source === "Manual") {
+        if (existing.checkIn && existing.checkOut) {
+          continue;
+        }
+        finalCheckIn = existing.checkIn || summary.checkIn || null;
+        finalCheckOut = summary.checkOut || existing.checkOut || null;
+        finalSource = "Manual";
+        finalDevice = existing.deviceUsed || finalDevice;
+        if (finalCheckIn && finalCheckOut) {
+          const inComp = classifyLoginTime(finalCheckIn);
+          finalStatus = inComp.status === "Half Day" ? "Half-day" : inComp.status;
+          finalException = "";
+          // Preserve existing hours if biometric only has one punch, or compute if two biometric punches exist
+          finalHours = summary.totalHours > 0 ? summary.totalHours : Number(existing.totalHours || 0);
+        } else if (finalCheckOut && !finalCheckIn) {
+          finalStatus = "Half-day";
+          finalException = "Missed Check-In";
+        } else if (finalCheckIn && !finalCheckOut) {
+          const inComp = classifyLoginTime(finalCheckIn);
+          finalStatus = inComp.status === "Half Day" ? "Half-day" : inComp.status;
+          finalException = item.date < todayIst ? "Missed Check-Out" : "";
+        }
+      }
+
       if (
         existing &&
-        (existing.checkIn || null) === (checkInTime || null) &&
-        (existing.checkOut || null) === (checkOutTime || null) &&
-        existing.status === status &&
-        Number(existing.totalHours || 0) === totalHours
+        (existing.checkIn || null) === (finalCheckIn || null) &&
+        (existing.checkOut || null) === (finalCheckOut || null) &&
+        existing.status === finalStatus &&
+        (existing.exception || "") === (finalException || "") &&
+        (existing.source || "Biometric") === finalSource &&
+        Number(existing.totalHours || 0) === finalHours
       ) {
         continue;
       }
@@ -447,12 +489,14 @@ export async function syncLiveBiometricHardware(
               department: emp?.department || "Operations",
               branch: emp?.branch || "Headquarters",
               date: item.date,
-              checkIn: checkInTime,
-              checkOut: checkOutTime,
-              totalHours,
-              status,
+              checkIn: finalCheckIn,
+              checkOut: finalCheckOut,
+              totalHours: finalHours,
+              status: finalStatus,
+              exception: finalException || undefined,
+              source: finalSource,
               confirmation: "Confirmed",
-              deviceUsed: dev?.name || "eSSL K30 Pro - Main Office",
+              deviceUsed: finalDevice,
               updatedAt: new Date(),
             },
             $setOnInsert: { createdAt: new Date() },

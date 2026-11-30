@@ -50,6 +50,14 @@ const parseTimeToMinutes = (str?: string): number | null => {
   return h * 60 + m;
 };
 
+const toTimeInputValue = (str?: string): string => {
+  const mins = parseTimeToMinutes(str);
+  if (mins === null) return "";
+  const h = Math.floor(mins / 60) % 24;
+  const m = mins % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+};
+
 export default function AttendancePage() {
   const {
     data,
@@ -147,9 +155,10 @@ export default function AttendancePage() {
     }
   };
 
-  // Correction, Lock, Shift & Holiday Dialogs
+  // Correction, Manual Biometric, Lock, Shift & Holiday Dialogs
   const [corrOpen, setCorrOpen] = useState(false);
   const [corrPrefill, setCorrPrefill] = useState<{ empId?: string; date?: string; checkIn?: string; checkOut?: string } | null>(null);
+  const [manualBioOpen, setManualBioOpen] = useState(false);
   const [lockOpen, setLockOpen] = useState(false);
   const [shiftOpen, setShiftOpen] = useState(false);
   const [shiftToEdit, setShiftToEdit] = useState<Shift | null>(null);
@@ -278,8 +287,34 @@ export default function AttendancePage() {
       },
       hideOnMobile: true,
     },
-    { key: "in", header: "Check In", render: (r) => r.checkIn ?? "—" },
-    { key: "out", header: "Check Out", render: (r) => r.checkOut ?? "—" },
+    {
+      key: "in",
+      header: "Check In",
+      render: (r) =>
+        r.checkIn ? (
+          r.checkIn
+        ) : r.exception === "Missed Check-In" || r.checkOut ? (
+          <span className="inline-flex items-center rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+            Missing
+          </span>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      key: "out",
+      header: "Check Out",
+      render: (r) =>
+        r.checkOut ? (
+          r.checkOut
+        ) : r.exception === "Missed Check-Out" ? (
+          <span className="inline-flex items-center rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+            Missing
+          </span>
+        ) : (
+          "—"
+        ),
+    },
     {
       key: "hrs",
       header: "Worked",
@@ -381,16 +416,26 @@ export default function AttendancePage() {
           actions={
             <>
               {!isEmployee && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={syncingBiometric}
-                  className="gap-1.5 text-xs shadow-sm text-primary hover:text-primary border-primary/20 bg-primary/5 hover:bg-primary/10"
-                  onClick={handleSyncBiometric}
-                >
-                  <Fingerprint className={cn("h-3.5 w-3.5", syncingBiometric && "animate-spin text-primary")} />
-                  {syncingBiometric ? "Syncing Biometric..." : "Sync Biometric"}
-                </Button>
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={syncingBiometric}
+                    className="gap-1.5 text-xs shadow-sm text-primary hover:text-primary border-primary/20 bg-primary/5 hover:bg-primary/10"
+                    onClick={handleSyncBiometric}
+                  >
+                    <Fingerprint className={cn("h-3.5 w-3.5", syncingBiometric && "animate-spin text-primary")} />
+                    {syncingBiometric ? "Syncing Biometric..." : "Sync Biometric"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 text-xs shadow-sm border-emerald-500/30 bg-emerald-500/5 text-emerald-700 hover:bg-emerald-500/10 hover:text-emerald-800 dark:text-emerald-400"
+                    onClick={() => setManualBioOpen(true)}
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add Biometric
+                  </Button>
+                </>
               )}
               <Button
                 variant="outline"
@@ -874,6 +919,24 @@ export default function AttendancePage() {
           }}
         />
 
+        {/* MODAL: Manual Biometric Entry (HR / Manager / Super Admin) */}
+        {!isEmployee && (
+          <ManualBiometricDialog
+            open={manualBioOpen}
+            defaultDate={date}
+            onOpenChange={setManualBioOpen}
+            onSaved={(savedDate, records) => {
+              if (Array.isArray(records) && records.length > 0) {
+                setAttendanceRecords(records);
+              } else {
+                loadAttendance();
+              }
+              setDate(savedDate);
+              setManualBioOpen(false);
+            }}
+          />
+        )}
+
         {/* MODAL: Lock Attendance */}
         <ConfirmDialog
           open={lockOpen}
@@ -1041,10 +1104,30 @@ function AttendanceRecordCard({
               Shift: {shift?.start || "10:00"} - {shift?.end || "18:30"}
             </span>
             <span className="font-medium text-xs text-muted-foreground">
-              In: <strong className="text-foreground">{record.checkIn || "—"}</strong>
+              In:{" "}
+              {record.checkIn ? (
+                <strong className="text-foreground">{record.checkIn}</strong>
+              ) : record.exception === "Missed Check-In" || record.checkOut ? (
+                <strong className="text-amber-600 dark:text-amber-400">Missing</strong>
+              ) : (
+                <strong className="text-foreground">—</strong>
+              )}
               {"  "}•{"  "}
-              Out: <strong className="text-foreground">{record.checkOut || "—"}</strong>
+              Out:{" "}
+              {record.checkOut ? (
+                <strong className="text-foreground">{record.checkOut}</strong>
+              ) : record.exception === "Missed Check-Out" ? (
+                <strong className="text-amber-600 dark:text-amber-400">Missing</strong>
+              ) : (
+                <strong className="text-foreground">—</strong>
+              )}
             </span>
+            {record.exception && (
+              <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                <AlertTriangle className="h-2.5 w-2.5" />
+                {record.exception}
+              </span>
+            )}
           </div>
           <span className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 text-[10px] font-medium text-muted-foreground border border-slate-200 dark:bg-card dark:border-slate-800" title={record.deviceUsed || record.source}>
             <Fingerprint className="h-2.5 w-2.5 text-primary" />
@@ -1907,6 +1990,239 @@ function CorrectionDialog({
             className="text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
           >
             Submit for Review
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/* =========================================================================================
+ * COMPONENT: ManualBiometricDialog (HR / Manager / Super Admin manual fallback punch)
+ * ========================================================================================= */
+function ManualBiometricDialog({
+  open,
+  defaultDate,
+  onOpenChange,
+  onSaved,
+}: {
+  open: boolean;
+  defaultDate: string;
+  onOpenChange: (v: boolean) => void;
+  onSaved: (savedDate: string, records?: AttendanceRecord[]) => void;
+}) {
+  const { data } = useStore();
+  const { inScope, uid } = useScope();
+
+  const eligibleEmployees = useMemo(
+    () =>
+      data.employees.filter(
+        (e) => e.status !== "Inactive" && e.status !== "Resigned" && inScope(e.id)
+      ),
+    [data.employees, inScope]
+  );
+
+  const todayIso = getTodayIso();
+  const [empId, setEmpId] = useState<string>("");
+  const [date, setDate] = useState<string>(defaultDate || todayIso);
+  const [inT, setInT] = useState<string>("10:00");
+  const [outT, setOutT] = useState<string>("18:30");
+  const [reason, setReason] = useState<string>("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setDate(defaultDate || todayIso);
+    setReason("");
+    if (!empId && eligibleEmployees.length > 0) {
+      const preferred = eligibleEmployees.find((e) => e.id !== uid) || eligibleEmployees[0];
+      setEmpId(preferred.id);
+    }
+  }, [open, defaultDate, todayIso, eligibleEmployees, empId, uid]);
+
+  const existingRec = useMemo(
+    () => data.attendance.find((a) => a.employeeId === empId && a.date === date),
+    [data.attendance, empId, date]
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    if (existingRec) {
+      setInT(toTimeInputValue(existingRec.checkIn) || "");
+      setOutT(toTimeInputValue(existingRec.checkOut) || "");
+    } else {
+      setInT("10:00");
+      setOutT("18:30");
+    }
+  }, [open, existingRec]);
+
+  const inMins = inT ? parseTimeToMinutes(inT) : null;
+  const outMins = outT ? parseTimeToMinutes(outT) : null;
+  const hasAnyTime = inMins !== null || outMins !== null;
+  const invalidOrder = inMins !== null && outMins !== null && outMins <= inMins;
+  const canSubmit = Boolean(empId && date && hasAnyTime && !invalidOrder && !saving);
+
+  const handleSave = async () => {
+    if (!canSubmit) return;
+    setSaving(true);
+    try {
+      const res = await fetch("/api/attendance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "manual_biometric",
+          employeeId: empId,
+          date,
+          checkIn: inT || undefined,
+          checkOut: outT || undefined,
+          reason: reason.trim() || "Manual biometric fallback entry",
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        toast.error(json.error || "Failed to save manual biometric entry");
+        return;
+      }
+      toast.success(json.message || "Manual biometric entry saved");
+      onSaved(date, json.records);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save manual biometric entry");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => !saving && onOpenChange(v)}>
+      <DialogContent className="max-w-lg rounded-2xl p-6">
+        <DialogHeader>
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <Fingerprint className="h-5 w-5" />
+            </div>
+            <div>
+              <DialogTitle className="text-base font-bold">Add Manual Biometric Record</DialogTitle>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Record or complete Check-In / Check-Out when biometric sync misses a punch.
+              </p>
+            </div>
+          </div>
+        </DialogHeader>
+
+        <div className="grid grid-cols-2 gap-3 py-2 text-xs">
+          <div className="col-span-2">
+            <Field label="Select Employee" required hint="Select staff member to add or update punch">
+              <Sel
+                value={empId}
+                onChange={setEmpId}
+                placeholder="Choose employee..."
+                options={eligibleEmployees.map((e) => ({
+                  value: e.id,
+                  label: `${e.name} (${e.id}) · ${e.department}`,
+                }))}
+              />
+            </Field>
+          </div>
+
+          <div className="col-span-2">
+            <Field
+              label="Attendance Date"
+              required
+              hint={
+                existingRec
+                  ? `Existing: In ${existingRec.checkIn ?? "Missing"} • Out ${existingRec.checkOut ?? "—"} (${existingRec.status})`
+                  : "No existing biometric record for this date"
+              }
+            >
+              <Input
+                type="date"
+                value={date}
+                max={todayIso}
+                onChange={(e) => setDate(e.target.value)}
+                className="h-9"
+              />
+            </Field>
+          </div>
+
+          <Field label="Check-In Time" hint="Leave blank for check-out only">
+            <div className="flex items-center gap-1">
+              <Input
+                type="time"
+                value={inT}
+                onChange={(e) => setInT(e.target.value)}
+                className="h-9"
+              />
+              {inT && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-9 px-2 text-xs text-muted-foreground"
+                  onClick={() => setInT("")}
+                  title="Clear Check-In"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </div>
+          </Field>
+
+          <Field
+            label="Check-Out Time"
+            hint="Leave blank for check-in only"
+            error={invalidOrder ? "Must be after check-in" : undefined}
+          >
+            <div className="flex items-center gap-1">
+              <Input
+                type="time"
+                value={outT}
+                onChange={(e) => setOutT(e.target.value)}
+                className="h-9"
+              />
+              {outT && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-9 px-2 text-xs text-muted-foreground"
+                  onClick={() => setOutT("")}
+                  title="Clear Check-Out"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </div>
+          </Field>
+
+          <div className="col-span-2">
+            <Field label="Reason / Remarks (optional)" hint="Recorded in attendance audit trail">
+              <Textarea
+                rows={2}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="e.g. Biometric scanner missed morning scan / power outage"
+              />
+            </Field>
+          </div>
+        </div>
+
+        <DialogFooter className="gap-2 pt-2 border-t border-border">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={saving}
+            onClick={() => onOpenChange(false)}
+            className="text-xs"
+          >
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={!canSubmit}
+            onClick={handleSave}
+            className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+          >
+            {saving ? "Saving..." : "Save Biometric Record"}
           </Button>
         </DialogFooter>
       </DialogContent>

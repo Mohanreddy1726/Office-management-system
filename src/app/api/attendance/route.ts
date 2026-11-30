@@ -1,12 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { Attendance } from "@/models/Attendance";
+import { Employee } from "@/models/Employee";
+import { AuditLog } from "@/models/AuditLog";
 import { getCurrentUser } from "@/lib/auth";
 import { getMockStore } from "@/lib/mock-db";
-import { reconcileAllActiveMappings, syncLiveBiometricHardware, dispatchBiometricSyncThroughBridge } from "@/lib/biometric-sync";
-import { classifyLoginTime } from "@/lib/policies";
+import { reconcileAllActiveMappings, syncLiveBiometricHardware, dispatchBiometricSyncThroughBridge, getISTDateComponents } from "@/lib/biometric-sync";
+import { classifyLoginTime, parseTimeToMinutes } from "@/lib/policies";
 
 export const dynamic = "force-dynamic";
+
+function formatMinsTo12h(totalMins: number): string {
+  const h24 = Math.floor(totalMins / 60) % 24;
+  const m = totalMins % 60;
+  const period = h24 >= 12 ? "pm" : "am";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${period}`;
+}
 
 function formatAttendanceRecord(r: any) {
   const loginClass = r.checkIn ? classifyLoginTime(r.checkIn) : null;
@@ -25,8 +35,9 @@ function formatAttendanceRecord(r: any) {
     workedMinutes: r.totalHours ? Math.round(r.totalHours * 60) : 0,
     lateMinutes: loginClass ? loginClass.lateMinutes : r.status === "Late" ? 15 : 0,
     status: mappedStatus as any,
-    source: "Biometric" as const,
+    source: (r.source || "Biometric") as any,
     confirmation: r.confirmation || "Confirmed",
+    exception: r.exception || undefined,
     deviceUsed: r.deviceUsed || "eSSL K30 Pro - Main Office",
     correction: r.correction || {},
   };
@@ -153,6 +164,166 @@ export async function POST(req: NextRequest) {
         { error: "Database unavailable. Could not connect to MongoDB Atlas for biometric sync." },
         { status: 503 }
       );
+    }
+
+    if (action === "manual_biometric") {
+      const allowedRoles = ["super_admin", "hr_admin", "manager"];
+      if (!role || !allowedRoles.includes(role)) {
+        return NextResponse.json(
+          { error: "Forbidden. Only Super Admin, HR Admin, or Manager can manually add biometric punches." },
+          { status: 403 }
+        );
+      }
+
+      const { employeeId, date: targetDate, checkIn, checkOut, reason } = body;
+      if (!employeeId || !targetDate) {
+        return NextResponse.json({ error: "Employee and date are required." }, { status: 400 });
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(targetDate))) {
+        return NextResponse.json({ error: "Invalid date format. Expected YYYY-MM-DD." }, { status: 400 });
+      }
+
+      const inMins = checkIn ? parseTimeToMinutes(String(checkIn)) : null;
+      const outMins = checkOut ? parseTimeToMinutes(String(checkOut)) : null;
+      if (checkIn && inMins === null) {
+        return NextResponse.json({ error: "Invalid check-in time format." }, { status: 400 });
+      }
+      if (checkOut && outMins === null) {
+        return NextResponse.json({ error: "Invalid check-out time format." }, { status: 400 });
+      }
+      if (inMins === null && outMins === null) {
+        return NextResponse.json({ error: "Provide at least Check-In or Check-Out time." }, { status: 400 });
+      }
+
+      const actorName = session?.name || role;
+      const todayIst = getISTDateComponents(new Date()).dateStr;
+      const conn = await connectToDatabase();
+
+      if (conn) {
+        const emp = await Employee.findOne({ employeeId }).lean();
+        if (!emp) {
+          return NextResponse.json({ error: `Employee ${employeeId} not found.` }, { status: 404 });
+        }
+        if (
+          role === "manager" &&
+          session?.employeeId &&
+          emp.reportingManagerId !== session.employeeId &&
+          emp.employeeId !== session.employeeId
+        ) {
+          return NextResponse.json(
+            { error: "Forbidden. Managers can only add manual biometric entries for their team members." },
+            { status: 403 }
+          );
+        }
+
+        const existing = await Attendance.findOne({ employeeId, date: targetDate });
+        const existingInMins = existing?.checkIn ? parseTimeToMinutes(existing.checkIn) : null;
+        const existingOutMins = existing?.checkOut ? parseTimeToMinutes(existing.checkOut) : null;
+
+        const finalInMins = inMins !== null ? inMins : existingInMins;
+        const finalOutMins = outMins !== null ? outMins : existingOutMins;
+
+        if (finalInMins !== null && finalOutMins !== null && finalOutMins <= finalInMins) {
+          return NextResponse.json(
+            { error: "Check-out time must be after check-in time." },
+            { status: 400 }
+          );
+        }
+
+        const finalCheckIn = finalInMins !== null ? formatMinsTo12h(finalInMins) : null;
+        const finalCheckOut = finalOutMins !== null ? formatMinsTo12h(finalOutMins) : null;
+        const totalHours =
+          finalInMins !== null && finalOutMins !== null
+            ? Math.round(((finalOutMins - finalInMins) / 60) * 10) / 10
+            : 0;
+
+        let computedStatus: "Present" | "Late" | "Half-day" = "Present";
+        let exception = "";
+
+        if (finalCheckIn && finalCheckOut) {
+          const cls = classifyLoginTime(finalCheckIn);
+          computedStatus = cls.status === "Half Day" ? "Half-day" : cls.status;
+          if (totalHours > 0 && totalHours < 4.5) computedStatus = "Half-day";
+        } else if (finalCheckOut && !finalCheckIn) {
+          computedStatus = "Half-day";
+          exception = "Missed Check-In";
+        } else if (finalCheckIn && !finalCheckOut) {
+          const cls = classifyLoginTime(finalCheckIn);
+          computedStatus = cls.status === "Half Day" ? "Half-day" : cls.status;
+          exception = targetDate < todayIst ? "Missed Check-Out" : "";
+        }
+
+        const saved = await Attendance.findOneAndUpdate(
+          { employeeId, date: targetDate },
+          {
+            $set: {
+              employeeId,
+              employeeName: emp.name || "Employee",
+              department: emp.department || "Operations",
+              branch: emp.branch || "Headquarters",
+              date: targetDate,
+              checkIn: finalCheckIn,
+              checkOut: finalCheckOut,
+              totalHours,
+              status: computedStatus,
+              exception: exception || undefined,
+              source: "Manual",
+              confirmation: "Confirmed",
+              deviceUsed: `Manual Entry (${actorName})`,
+            },
+          },
+          { upsert: true, new: true }
+        );
+
+        try {
+          await AuditLog.create({
+            auditId: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            user: actorName,
+            userId: session?.employeeId || session?.userId || role,
+            role,
+            action: "Manual Biometric Entry",
+            module: "Attendance",
+            record: `${emp.name} (${employeeId}) · ${targetDate}`,
+            outcome: "Success",
+            details: `In: ${finalCheckIn || "—"} | Out: ${finalCheckOut || "—"}${reason ? ` | ${String(reason).trim()}` : ""}`,
+          });
+        } catch {}
+
+        const rawRecords = await Attendance.find({}).sort({ date: -1, checkIn: 1 }).lean();
+        const records = rawRecords.map(formatAttendanceRecord);
+
+        return NextResponse.json({
+          success: true,
+          record: formatAttendanceRecord(saved),
+          records,
+          message: `Manual biometric entry saved for ${emp.name} (${targetDate}).`,
+        });
+      } else {
+        const store = getMockStore();
+        const finalCheckIn = inMins !== null ? formatMinsTo12h(inMins) : undefined;
+        const finalCheckOut = outMins !== null ? formatMinsTo12h(outMins) : undefined;
+        if (inMins !== null && outMins !== null && outMins <= inMins) {
+          return NextResponse.json({ error: "Check-out time must be after check-in time." }, { status: 400 });
+        }
+        const idx = store.attendances.findIndex((a: any) => a.employeeId === employeeId && a.date === targetDate);
+        const rec = {
+          _id: idx >= 0 ? store.attendances[idx]._id : `att-${Date.now()}`,
+          employeeId,
+          employeeName: employeeId,
+          department: "Operations",
+          date: targetDate,
+          checkIn: finalCheckIn,
+          checkOut: finalCheckOut,
+          totalHours: inMins !== null && outMins !== null ? Math.round(((outMins - inMins) / 60) * 10) / 10 : 0,
+          status: "Present",
+          source: "Manual",
+          confirmation: "Confirmed",
+          branch: "Headquarters",
+        };
+        if (idx >= 0) store.attendances[idx] = rec;
+        else store.attendances.unshift(rec);
+        return NextResponse.json({ success: true, record: rec });
+      }
     }
 
     return NextResponse.json({ error: "Invalid action" }, { status: 400 });

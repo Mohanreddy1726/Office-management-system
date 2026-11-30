@@ -101,6 +101,59 @@ function classifyISTCheckIn(hour24, minute) {
   return "Present";
 }
 
+function parse12hOr24hMinutes(str) {
+  if (!str) return null;
+  const clean = String(str).toLowerCase().trim();
+  const isPm = clean.includes("pm");
+  const isAm = clean.includes("am");
+  const bare = clean.replace(/am|pm/g, "").trim();
+  const parts = bare.split(":");
+  if (parts.length < 2) return null;
+  let h = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  if (isNaN(h) || isNaN(m)) return null;
+  if (isPm && h < 12) h += 12;
+  if (isAm && h === 12) h = 0;
+  return h * 60 + m;
+}
+
+function summarizeDayPunches(rawPunches, dateStr, todayDateStr) {
+  const punches = [...rawPunches].sort((a, b) => a.getTime() - b.getTime());
+  const first = punches[0];
+  const last = punches[punches.length - 1];
+  const firstComp = getISTParts(first);
+
+  if (punches.length > 1) {
+    const checkIn = firstComp.timeStr;
+    const checkOut = getISTParts(last).timeStr;
+    const totalHours = Math.round(((last.getTime() - first.getTime()) / (1000 * 60 * 60)) * 10) / 10;
+    let status = classifyISTCheckIn(firstComp.hour24, firstComp.minute);
+    if (totalHours > 0 && totalHours < 4.5) {
+      status = "Half-day";
+    }
+    return { checkIn, checkOut, totalHours, status, exception: "" };
+  }
+
+  const singleMins = firstComp.hour24 * 60 + firstComp.minute;
+  if (singleMins >= 14 * 60) {
+    return {
+      checkIn: null,
+      checkOut: firstComp.timeStr,
+      totalHours: 0,
+      status: "Half-day",
+      exception: "Missed Check-In",
+    };
+  }
+
+  return {
+    checkIn: firstComp.timeStr,
+    checkOut: null,
+    totalHours: 0,
+    status: classifyISTCheckIn(firstComp.hour24, firstComp.minute),
+    exception: dateStr < todayDateStr ? "Missed Check-Out" : "",
+  };
+}
+
 async function executeHardwareSync(overrideIp, overridePort, deviceId = "DEV-01") {
   const db = mongoose.connection.db;
   const AttendanceCol = db.collection("attendances");
@@ -205,35 +258,56 @@ async function executeHardwareSync(overrideIp, overridePort, deviceId = "DEV-01"
       : [];
   const existingMap = new Map(existingDocs.map((doc) => [`${doc.employeeId}_${doc.date}`, doc]));
 
+  const todayIst = getISTParts(new Date()).dateStr;
   const bulkOps = [];
   for (const item of groups.values()) {
-    item.punches.sort((a, b) => a.getTime() - b.getTime());
-    const first = item.punches[0];
-    const last = item.punches[item.punches.length - 1];
-
-    const firstComp = getISTParts(first);
-    const checkInTime = firstComp.timeStr;
-    const hasMultiplePunches = item.punches.length > 1;
-    const checkOutTime = hasMultiplePunches ? getISTParts(last).timeStr : null;
-
-    let totalHours = 0;
-    if (hasMultiplePunches) {
-      const diffMs = last.getTime() - first.getTime();
-      totalHours = Math.round((diffMs / (1000 * 60 * 60)) * 10) / 10;
-    }
-
-    let status = classifyISTCheckIn(firstComp.hour24, firstComp.minute);
-    if (totalHours > 0 && totalHours < 4.5 && hasMultiplePunches) {
-      status = "Half-day";
-    }
-
+    const summary = summarizeDayPunches(item.punches, item.date, todayIst);
     const existing = existingMap.get(`${item.employeeId}_${item.date}`);
+
+    let finalCheckIn = summary.checkIn;
+    let finalCheckOut = summary.checkOut;
+    let finalHours = summary.totalHours;
+    let finalStatus = summary.status;
+    let finalException = summary.exception;
+    let finalSource = "Biometric";
+    let finalDevice = dev?.name || "eSSL K30 Pro - Main Office";
+
+    if (existing?.source === "Manual") {
+      if (existing.checkIn && existing.checkOut) {
+        continue;
+      }
+      finalCheckIn = existing.checkIn || summary.checkIn || null;
+      finalCheckOut = summary.checkOut || existing.checkOut || null;
+      finalSource = "Manual";
+      finalDevice = existing.deviceUsed || finalDevice;
+      const inM = parse12hOr24hMinutes(finalCheckIn);
+      const outM = parse12hOr24hMinutes(finalCheckOut);
+      if (finalCheckIn && finalCheckOut) {
+        if (inM !== null && outM !== null && outM > inM) {
+          finalHours = Math.round(((outM - inM) / 60) * 10) / 10;
+        }
+        finalStatus =
+          inM !== null ? classifyISTCheckIn(Math.floor(inM / 60), inM % 60) : "Present";
+        if (finalHours > 0 && finalHours < 4.5) finalStatus = "Half-day";
+        finalException = "";
+      } else if (finalCheckOut && !finalCheckIn) {
+        finalStatus = "Half-day";
+        finalException = "Missed Check-In";
+      } else if (finalCheckIn && !finalCheckOut) {
+        finalStatus =
+          inM !== null ? classifyISTCheckIn(Math.floor(inM / 60), inM % 60) : "Present";
+        finalException = item.date < todayIst ? "Missed Check-Out" : "";
+      }
+    }
+
     if (
       existing &&
-      (existing.checkIn || null) === (checkInTime || null) &&
-      (existing.checkOut || null) === (checkOutTime || null) &&
-      existing.status === status &&
-      Number(existing.totalHours || 0) === totalHours
+      (existing.checkIn || null) === (finalCheckIn || null) &&
+      (existing.checkOut || null) === (finalCheckOut || null) &&
+      existing.status === finalStatus &&
+      (existing.exception || "") === (finalException || "") &&
+      (existing.source || "Biometric") === finalSource &&
+      Number(existing.totalHours || 0) === finalHours
     ) {
       continue;
     }
@@ -249,12 +323,14 @@ async function executeHardwareSync(overrideIp, overridePort, deviceId = "DEV-01"
             department: emp?.department || "Operations",
             branch: emp?.branch || "Headquarters",
             date: item.date,
-            checkIn: checkInTime,
-            checkOut: checkOutTime,
-            totalHours,
-            status,
+            checkIn: finalCheckIn,
+            checkOut: finalCheckOut,
+            totalHours: finalHours,
+            status: finalStatus,
+            exception: finalException || undefined,
+            source: finalSource,
             confirmation: "Confirmed",
-            deviceUsed: dev?.name || "eSSL K30 Pro - Main Office",
+            deviceUsed: finalDevice,
             updatedAt: new Date(),
           },
           $setOnInsert: { createdAt: new Date() },
