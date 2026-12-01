@@ -267,64 +267,170 @@ export default function AttendancePage() {
     [data.attendance, isEmployee, uid, inScope]
   );
 
-  const exportAttendanceCsv = (filename: string, exportRows: AttendanceRecord[]) => {
-    if (exportRows.length === 0) {
+  const exportAttendanceCsv = (
+    filename: string,
+    exportRows: AttendanceRecord[],
+    options?: { month?: string; fallbackDate?: string; includeAllScoped?: boolean }
+  ) => {
+    const includeAllScoped = options?.includeAllScoped ?? false;
+
+    // 1. Determine ordered date columns
+    let dateColumns: string[] = [];
+    if (options?.month) {
+      const [yStr, mStr] = options.month.split("-");
+      const y = Number(yStr);
+      const m = Number(mStr);
+      const daysInM = y && m ? new Date(y, m, 0).getDate() : 30;
+      dateColumns = Array.from(
+        { length: daysInM },
+        (_, i) => `${options.month}-${String(i + 1).padStart(2, "0")}`
+      );
+    } else {
+      const uniqueDates = new Set(exportRows.map((r) => r.date).filter(Boolean));
+      if (uniqueDates.size === 0 && options?.fallbackDate) {
+        uniqueDates.add(options.fallbackDate);
+      }
+      dateColumns = Array.from(uniqueDates).sort((a, b) => a.localeCompare(b));
+    }
+
+    if (dateColumns.length === 0) {
+      toast.warning("No attendance dates available to export for this selection.");
+      return;
+    }
+
+    // 2. Index records uniquely by (employeeId, date) so each employee row never repeats
+    const recordMap = new Map<string, Map<string, AttendanceRecord>>();
+    const extraEmpMeta = new Map<string, { name: string; department: string; branch: string }>();
+
+    for (const r of exportRows) {
+      if (!r.employeeId || !r.date) continue;
+      let byDate = recordMap.get(r.employeeId);
+      if (!byDate) {
+        byDate = new Map<string, AttendanceRecord>();
+        recordMap.set(r.employeeId, byDate);
+      }
+      const existing = byDate.get(r.date);
+      // Prefer records with actual punch timestamps if duplicates exist
+      if (!existing || (!existing.checkIn && !existing.checkOut && (r.checkIn || r.checkOut))) {
+        byDate.set(r.date, r);
+      }
+      if (!extraEmpMeta.has(r.employeeId)) {
+        extraEmpMeta.set(r.employeeId, {
+          name: (r as any).employeeName || nameOf(r.employeeId),
+          department: (r as any).department || "",
+          branch: (r as any).branch || "",
+        });
+      }
+    }
+
+    // 3. Collect unique employee rows (one row per employee)
+    const empRowMap = new Map<
+      string,
+      { id: string; name: string; department: string; branch: string }
+    >();
+
+    if (includeAllScoped) {
+      for (const emp of data.employees) {
+        if (isEmployee && emp.id !== uid) continue;
+        if (!isEmployee && !inScope(emp.id)) continue;
+        if (emp.status === "Inactive" || emp.status === "Resigned") continue;
+        empRowMap.set(emp.id, {
+          id: emp.id,
+          name: emp.name || emp.id,
+          department: emp.department || "",
+          branch: emp.branch || "",
+        });
+      }
+    }
+
+    for (const empId of recordMap.keys()) {
+      if (empRowMap.has(empId)) continue;
+      const emp = data.employees.find((e) => e.id === empId);
+      const fallback = extraEmpMeta.get(empId);
+      empRowMap.set(empId, {
+        id: empId,
+        name: emp?.name || fallback?.name || nameOf(empId),
+        department: emp?.department || fallback?.department || "",
+        branch: emp?.branch || fallback?.branch || "",
+      });
+    }
+
+    const employeeRows = Array.from(empRowMap.values()).sort(
+      (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+    );
+
+    if (employeeRows.length === 0) {
       toast.warning("No attendance records available to export for this selection.");
       return;
     }
-    const sorted = [...exportRows].sort(
-      (a, b) => a.date.localeCompare(b.date) || nameOf(a.employeeId).localeCompare(nameOf(b.employeeId))
+
+    const formatCell = (r?: AttendanceRecord): string => {
+      if (!r) return "";
+      if (r.checkIn || r.checkOut) {
+        return `${r.status} (${r.checkIn || "Missing In"} - ${r.checkOut || "Missing Out"})`;
+      }
+      return r.status;
+    };
+
+    const headers = [
+      "Employee ID",
+      "Employee Name",
+      "Department",
+      "Branch",
+      ...dateColumns,
+      "Present",
+      "Late",
+      "Half Day",
+      "Leave",
+      "Absent",
+      "Total Hours",
+    ];
+
+    const csvRows = employeeRows.map((emp) => {
+      const byDate = recordMap.get(emp.id);
+      let presentCount = 0;
+      let lateCount = 0;
+      let halfDayCount = 0;
+      let leaveCount = 0;
+      let absentCount = 0;
+      let totalMins = 0;
+
+      const dateCells = dateColumns.map((d) => {
+        const rec = byDate?.get(d);
+        if (rec) {
+          if (rec.status === "Present") presentCount += 1;
+          else if (rec.status === "Late") {
+            presentCount += 1;
+            lateCount += 1;
+          } else if (rec.status === "Half Day") halfDayCount += 1;
+          else if (rec.status === "Leave") leaveCount += 1;
+          else if (rec.status === "Absent") absentCount += 1;
+          if (typeof rec.workedMinutes === "number" && rec.workedMinutes > 0) {
+            totalMins += rec.workedMinutes;
+          }
+        }
+        return formatCell(rec);
+      });
+
+      return [
+        emp.id,
+        emp.name,
+        emp.department,
+        emp.branch,
+        ...dateCells,
+        presentCount,
+        lateCount,
+        halfDayCount,
+        leaveCount,
+        absentCount,
+        totalMins > 0 ? (totalMins / 60).toFixed(2) : "0.00",
+      ];
+    });
+
+    exportCsv(filename, headers, csvRows);
+    toast.success(
+      `Exported ${employeeRows.length} employee${employeeRows.length === 1 ? "" : "s"} across ${dateColumns.length} date${dateColumns.length === 1 ? "" : "s"}`
     );
-    exportCsv(
-      filename,
-      [
-        "Employee ID",
-        "Employee Name",
-        "Department",
-        "Branch",
-        "Date",
-        "Shift",
-        "Check In",
-        "Check Out",
-        "Worked Mins",
-        "Worked Hours",
-        "Late Mins",
-        "Status",
-        "Confirmation",
-        "Exception",
-        "Source",
-      ],
-      sorted.map((r) => {
-        const emp = data.employees.find((e) => e.id === r.employeeId);
-        const s =
-          data.shifts.find((sh) => sh.id === r.shiftId) ||
-          data.shifts.find((sh) => sh.id === "SH-GEN") ||
-          data.shifts.find((sh) => sh.name.toLowerCase().includes("general")) ||
-          data.shifts[0];
-        const workedHrs =
-          typeof r.workedMinutes === "number" && r.workedMinutes > 0
-            ? (r.workedMinutes / 60).toFixed(2)
-            : "";
-        return [
-          r.employeeId,
-          nameOf(r.employeeId),
-          emp?.department ?? (r as any).department ?? "",
-          emp?.branch ?? (r as any).branch ?? "",
-          r.date,
-          s ? `${s.name} (${s.start}-${s.end})` : r.shiftId,
-          r.checkIn ?? "",
-          r.checkOut ?? "",
-          r.workedMinutes ?? "",
-          workedHrs,
-          r.lateMinutes ?? "",
-          r.status,
-          r.confirmation,
-          r.exception ?? "",
-          r.source,
-        ];
-      })
-    );
-    toast.success(`Exported ${sorted.length} attendance record${sorted.length === 1 ? "" : "s"}`);
   };
 
   // Table Columns for Daily Register
@@ -529,9 +635,14 @@ export default function AttendancePage() {
                 onClick={() => {
                   if (tab === "month") {
                     const monthRows = scopedAttendance.filter((r) => r.date && r.date.startsWith(calendarMonth));
-                    exportAttendanceCsv(`attendance-${calendarMonth}.csv`, monthRows);
+                    exportAttendanceCsv(`attendance-${calendarMonth}.csv`, monthRows, {
+                      month: calendarMonth,
+                      includeAllScoped: true,
+                    });
                   } else {
-                    exportAttendanceCsv(`attendance-${date}.csv`, daily);
+                    exportAttendanceCsv(`attendance-${date}.csv`, daily, {
+                      fallbackDate: date,
+                    });
                   }
                 }}
               >
@@ -801,10 +912,15 @@ export default function AttendancePage() {
                 setTab("daily");
               }}
               onExportMonth={(monthRecs, monthStr) =>
-                exportAttendanceCsv(`attendance-${monthStr}.csv`, monthRecs)
+                exportAttendanceCsv(`attendance-${monthStr}.csv`, monthRecs, {
+                  month: monthStr,
+                  includeAllScoped: true,
+                })
               }
               onExportAll={(allRecs) =>
-                exportAttendanceCsv(`attendance-all-employees-${todayIso}.csv`, allRecs)
+                exportAttendanceCsv(`attendance-all-employees-${todayIso}.csv`, allRecs, {
+                  includeAllScoped: true,
+                })
               }
             />
           )}
@@ -1459,7 +1575,7 @@ function MonthCalendarSection({
             onClick={() => onExportMonth(monthRecords, activeMonth)}
           >
             <Download className="h-3.5 w-3.5" />
-            Export {shortMonthTitle} ({monthRecords.length})
+            Export {shortMonthTitle} Matrix
           </Button>
           <Button
             type="button"
@@ -1468,9 +1584,7 @@ function MonthCalendarSection({
             onClick={() => onExportAll(records)}
           >
             <Download className="h-3.5 w-3.5" />
-            {isEmployee
-              ? `Export All Logs (${records.length})`
-              : `Export All Employees (${records.length})`}
+            {isEmployee ? "Export All Logs" : "Export All Dates"}
           </Button>
         </div>
       </div>
