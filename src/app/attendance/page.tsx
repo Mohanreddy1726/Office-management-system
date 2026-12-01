@@ -21,7 +21,7 @@ import {
   CalendarCheck2, Clock, Download, Lock, Plus, UserX, Plane,
   LayoutGrid, List, Search, Building2, Shield, ArrowUpRight,
   Fingerprint, CheckCircle2, AlertCircle, XCircle, AlertTriangle,
-  Calendar, Check, X, Sparkles, Filter, ChevronRight, HelpCircle, Pencil, Trash2
+  Calendar, Check, X, Sparkles, Filter, ChevronLeft, ChevronRight, HelpCircle, Pencil, Trash2
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -80,6 +80,7 @@ export default function AttendancePage() {
   const [tab, setTab] = useState<string>("daily");
   const [view, setView] = useState<"cards" | "table">("cards");
   const [date, setDate] = useState<string>(todayIso);
+  const [calendarMonth, setCalendarMonth] = useState<string>(todayIso.slice(0, 7));
   const [status, setStatus] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -256,6 +257,74 @@ export default function AttendancePage() {
   const openCorrectionFor = (empId: string, recDate: string, inT?: string, outT?: string) => {
     setCorrPrefill({ empId, date: recDate, checkIn: inT, checkOut: outT });
     setCorrOpen(true);
+  };
+
+  const scopedAttendance = useMemo(
+    () =>
+      isEmployee
+        ? data.attendance.filter((a) => a.employeeId === uid)
+        : data.attendance.filter((a) => inScope(a.employeeId)),
+    [data.attendance, isEmployee, uid, inScope]
+  );
+
+  const exportAttendanceCsv = (filename: string, exportRows: AttendanceRecord[]) => {
+    if (exportRows.length === 0) {
+      toast.warning("No attendance records available to export for this selection.");
+      return;
+    }
+    const sorted = [...exportRows].sort(
+      (a, b) => a.date.localeCompare(b.date) || nameOf(a.employeeId).localeCompare(nameOf(b.employeeId))
+    );
+    exportCsv(
+      filename,
+      [
+        "Employee ID",
+        "Employee Name",
+        "Department",
+        "Branch",
+        "Date",
+        "Shift",
+        "Check In",
+        "Check Out",
+        "Worked Mins",
+        "Worked Hours",
+        "Late Mins",
+        "Status",
+        "Confirmation",
+        "Exception",
+        "Source",
+      ],
+      sorted.map((r) => {
+        const emp = data.employees.find((e) => e.id === r.employeeId);
+        const s =
+          data.shifts.find((sh) => sh.id === r.shiftId) ||
+          data.shifts.find((sh) => sh.id === "SH-GEN") ||
+          data.shifts.find((sh) => sh.name.toLowerCase().includes("general")) ||
+          data.shifts[0];
+        const workedHrs =
+          typeof r.workedMinutes === "number" && r.workedMinutes > 0
+            ? (r.workedMinutes / 60).toFixed(2)
+            : "";
+        return [
+          r.employeeId,
+          nameOf(r.employeeId),
+          emp?.department ?? (r as any).department ?? "",
+          emp?.branch ?? (r as any).branch ?? "",
+          r.date,
+          s ? `${s.name} (${s.start}-${s.end})` : r.shiftId,
+          r.checkIn ?? "",
+          r.checkOut ?? "",
+          r.workedMinutes ?? "",
+          workedHrs,
+          r.lateMinutes ?? "",
+          r.status,
+          r.confirmation,
+          r.exception ?? "",
+          r.source,
+        ];
+      })
+    );
+    toast.success(`Exported ${sorted.length} attendance record${sorted.length === 1 ? "" : "s"}`);
   };
 
   // Table Columns for Daily Register
@@ -457,34 +526,16 @@ export default function AttendancePage() {
                 variant="outline"
                 size="sm"
                 className="gap-1.5 text-xs shadow-sm"
-                onClick={() =>
-                  exportCsv(
-                    `attendance-${date}.csv`,
-                    ["Employee ID", "Employee Name", "Date", "Shift", "In", "Out", "Worked Mins", "Late Mins", "Status", "Confirmation", "Source"],
-                    daily.map((r) => [
-                      r.employeeId,
-                      nameOf(r.employeeId),
-                      r.date,
-                      (() => {
-                        const s =
-                          data.shifts.find((sh) => sh.id === r.shiftId) ||
-                          data.shifts.find((sh) => sh.id === "SH-GEN") ||
-                          data.shifts.find((sh) => sh.name.toLowerCase().includes("general")) ||
-                          data.shifts[0];
-                        return s ? `${s.name} (${s.start}-${s.end})` : r.shiftId;
-                      })(),
-                      r.checkIn ?? "",
-                      r.checkOut ?? "",
-                      r.workedMinutes ?? "",
-                      r.lateMinutes ?? "",
-                      r.status,
-                      r.confirmation,
-                      r.source,
-                    ])
-                  )
-                }
+                onClick={() => {
+                  if (tab === "month") {
+                    const monthRows = scopedAttendance.filter((r) => r.date && r.date.startsWith(calendarMonth));
+                    exportAttendanceCsv(`attendance-${calendarMonth}.csv`, monthRows);
+                  } else {
+                    exportAttendanceCsv(`attendance-${date}.csv`, daily);
+                  }
+                }}
               >
-                <Download className="h-3.5 w-3.5" /> Export CSV
+                <Download className="h-3.5 w-3.5" /> {tab === "month" ? "Export Month CSV" : "Export CSV"}
               </Button>
               <Button
                 size="sm"
@@ -551,7 +602,13 @@ export default function AttendancePage() {
                     <Input
                       type="date"
                       value={date}
-                      onChange={(e) => setDate(e.target.value)}
+                      onChange={(e) => {
+                        const nextDate = e.target.value;
+                        setDate(nextDate);
+                        if (nextDate && nextDate.length >= 7) {
+                          setCalendarMonth(nextDate.slice(0, 7));
+                        }
+                      }}
                       className="h-8.5 w-38 text-xs font-medium"
                     />
                   </div>
@@ -727,13 +784,28 @@ export default function AttendancePage() {
           {/* TAB 2: MONTHLY CALENDAR */}
           {tab === "month" && (
             <MonthCalendarSection
-              records={isEmployee ? data.attendance.filter((a) => a.employeeId === uid) : data.attendance.filter((a) => inScope(a.employeeId))}
+              records={scopedAttendance}
               isEmployee={isEmployee}
-              currentDate={date}
+              activeMonth={calendarMonth}
+              selectedDate={date}
+              onChangeMonth={setCalendarMonth}
+              onJumpToDate={(d) => {
+                setDate(d);
+                if (d && d.length >= 7) {
+                  setCalendarMonth(d.slice(0, 7));
+                }
+              }}
               onSelectDate={(d) => {
                 setDate(d);
+                setCalendarMonth(d.slice(0, 7));
                 setTab("daily");
               }}
+              onExportMonth={(monthRecs, monthStr) =>
+                exportAttendanceCsv(`attendance-${monthStr}.csv`, monthRecs)
+              }
+              onExportAll={(allRecs) =>
+                exportAttendanceCsv(`attendance-all-employees-${todayIso}.csv`, allRecs)
+              }
             />
           )}
 
@@ -1256,19 +1328,38 @@ function AttendanceRecordCard({
 /* =========================================================================================
  * COMPONENT: MonthCalendarSection
  * ========================================================================================= */
+function shiftYearMonth(ym: string, delta: number): string {
+  const [yStr, mStr] = ym.split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  if (!y || !m) return ym;
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
 function MonthCalendarSection({
   records,
   isEmployee,
-  currentDate,
+  activeMonth,
+  selectedDate,
+  onChangeMonth,
+  onJumpToDate,
   onSelectDate,
+  onExportMonth,
+  onExportAll,
 }: {
   records: AttendanceRecord[];
   isEmployee: boolean;
-  currentDate?: string;
+  activeMonth: string;
+  selectedDate: string;
+  onChangeMonth: (month: string) => void;
+  onJumpToDate: (date: string) => void;
   onSelectDate: (d: string) => void;
+  onExportMonth: (monthRecords: AttendanceRecord[], month: string) => void;
+  onExportAll: (allRecords: AttendanceRecord[]) => void;
 }) {
   const todayIso = getTodayIso();
-  const activeMonth = (currentDate || todayIso).slice(0, 7);
+  const currentMonthIso = todayIso.slice(0, 7);
   const [yStr, mStr] = activeMonth.split("-");
   const year = Number(yStr);
   const monthNum = Number(mStr) || 1;
@@ -1279,6 +1370,9 @@ function MonthCalendarSection({
   const monthDate = new Date(year, monthNum - 1, 1);
   const monthTitle = !isNaN(monthDate.getTime())
     ? monthDate.toLocaleDateString("en-US", { month: "long", year: "numeric" })
+    : activeMonth;
+  const shortMonthTitle = !isNaN(monthDate.getTime())
+    ? monthDate.toLocaleDateString("en-US", { month: "short", year: "numeric" })
     : activeMonth;
 
   // Working days (excluding Sundays)
@@ -1296,6 +1390,91 @@ function MonthCalendarSection({
 
   return (
     <div className="space-y-4">
+      {/* Month / Date Navigation & Export Toolbar */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3.5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded-lg border border-border bg-background p-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              onClick={() => onChangeMonth(shiftYearMonth(activeMonth, -1))}
+              title="Previous Month"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <Input
+              type="month"
+              value={activeMonth}
+              onChange={(e) => e.target.value && onChangeMonth(e.target.value)}
+              className="h-7 w-[145px] border-0 bg-transparent px-1.5 text-xs font-semibold shadow-none focus-visible:ring-0"
+              aria-label="Select month"
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              onClick={() => onChangeMonth(shiftYearMonth(activeMonth, 1))}
+              title="Next Month"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">Date:</span>
+            <Input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => e.target.value && onJumpToDate(e.target.value)}
+              className="h-8 w-[138px] text-xs font-medium"
+              aria-label="Jump to date"
+            />
+          </div>
+
+          {activeMonth !== currentMonthIso && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 px-2.5 text-xs text-primary hover:text-primary"
+              onClick={() => {
+                onChangeMonth(currentMonthIso);
+                onJumpToDate(todayIso);
+              }}
+            >
+              Current Month
+            </Button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs font-medium"
+            onClick={() => onExportMonth(monthRecords, activeMonth)}
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export {shortMonthTitle} ({monthRecords.length})
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="h-8 gap-1.5 bg-primary text-xs font-medium text-primary-foreground hover:bg-primary/90"
+            onClick={() => onExportAll(records)}
+          >
+            <Download className="h-3.5 w-3.5" />
+            {isEmployee
+              ? `Export All Logs (${records.length})`
+              : `Export All Employees (${records.length})`}
+          </Button>
+        </div>
+      </div>
+
       {/* Monthly Summary Strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl border border-border bg-card p-3 shadow-sm text-center">
@@ -1309,18 +1488,21 @@ function MonthCalendarSection({
         <div className="rounded-xl border border-border bg-card p-3 shadow-sm text-center">
           <p className="text-[11px] font-medium text-muted-foreground">Attendance Rate</p>
           <p className="text-xl font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-            {Math.round((presentDays / Math.max(1, totalLogs)) * 100)}%
+            {totalLogs > 0 ? Math.round((presentDays / totalLogs) * 100) : 0}%
           </p>
         </div>
         <div className="rounded-xl border border-border bg-card p-3 shadow-sm text-center">
-          <p className="text-[11px] font-medium text-muted-foreground">Late Arrivals</p>
-          <p className="text-xl font-bold text-amber-600 dark:text-amber-400 mt-0.5">{lateDays}</p>
+          <p className="text-[11px] font-medium text-muted-foreground">Late / Leave Logs</p>
+          <p className="text-xl font-bold text-amber-600 dark:text-amber-400 mt-0.5">
+            {lateDays}
+            <span className="text-xs font-medium text-muted-foreground"> / {leaveDays}L</span>
+          </p>
         </div>
       </div>
 
       {/* Calendar Grid Container */}
-      <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
-        <div className="mb-4 flex items-center justify-between">
+      <div className="rounded-2xl border border-border bg-card p-3 shadow-sm sm:p-5">
+        <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="font-semibold text-foreground text-sm">{monthTitle}</h3>
             <p className="text-xs text-muted-foreground">
@@ -1329,7 +1511,7 @@ function MonthCalendarSection({
                 : "Department heatmap (Present / Total in scope). Click any day to inspect register."}
             </p>
           </div>
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
             <span className="flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Present
             </span>
@@ -1346,16 +1528,16 @@ function MonthCalendarSection({
         </div>
 
         {/* Days Grid */}
-        <div className="grid grid-cols-7 gap-2 text-center text-xs">
+        <div className="grid grid-cols-7 gap-1 text-center text-xs sm:gap-2">
           {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
-            <div key={day} className="py-1.5 font-semibold text-muted-foreground text-[11px] uppercase tracking-wider">
+            <div key={day} className="py-1.5 font-semibold text-muted-foreground text-[10px] sm:text-[11px] uppercase tracking-wider">
               {day}
             </div>
           ))}
 
           {/* Empty cells before month start */}
           {Array.from({ length: offset }).map((_, i) => (
-            <div key={`empty-${i}`} className="h-20 rounded-xl bg-muted/20 border border-transparent" />
+            <div key={`empty-${i}`} className="h-16 rounded-xl bg-muted/20 border border-transparent sm:h-20" />
           ))}
 
           {/* Month Days */}
@@ -1363,6 +1545,7 @@ function MonthCalendarSection({
             const dayNum = index + 1;
             const recs = records.filter((r) => r.date === d);
             const isToday = d === todayIso;
+            const isSelectedDay = d === selectedDate;
 
             if (isEmployee) {
               const r = recs[0];
@@ -1371,25 +1554,29 @@ function MonthCalendarSection({
                   key={d}
                   onClick={() => onSelectDate(d)}
                   className={cn(
-                    "group flex h-20 flex-col items-center justify-between rounded-xl border p-2 text-xs transition-all hover:border-primary hover:shadow-sm",
-                    isToday ? "ring-2 ring-primary ring-offset-1" : "",
+                    "group flex h-16 flex-col items-center justify-between rounded-xl border p-1.5 text-xs transition-all hover:border-primary hover:shadow-sm sm:h-20 sm:p-2",
+                    isToday
+                      ? "ring-2 ring-primary ring-offset-1"
+                      : isSelectedDay
+                      ? "ring-2 ring-indigo-500/70 ring-offset-1"
+                      : "",
                     r ? attColor(r.status) : "border-border bg-card text-muted-foreground"
                   )}
                 >
                   <div className="flex w-full items-center justify-between">
-                    <span className="font-bold text-[13px]">{dayNum}</span>
+                    <span className="font-bold text-[12px] sm:text-[13px]">{dayNum}</span>
                     {r && (
-                      <span className="text-[10px] font-semibold">
+                      <span className="hidden text-[10px] font-semibold sm:inline">
                         {r.workedMinutes ? `${(r.workedMinutes / 60).toFixed(1)}h` : ""}
                       </span>
                     )}
                   </div>
                   <div className="w-full text-center">
-                    <p className="truncate text-[11px] font-medium">
+                    <p className="truncate text-[10px] font-medium sm:text-[11px]">
                       {r?.status ?? (d > todayIso ? "Upcoming" : "—")}
                     </p>
                     {r?.checkIn && (
-                      <p className="text-[10px] opacity-75 truncate">
+                      <p className="hidden truncate text-[10px] opacity-75 sm:block">
                         {r.checkIn} - {r.checkOut || "?"}
                       </p>
                     )}
@@ -1408,16 +1595,20 @@ function MonthCalendarSection({
                 key={d}
                 onClick={() => onSelectDate(d)}
                 className={cn(
-                  "group flex h-20 flex-col items-center justify-between rounded-xl border border-border bg-card p-2 text-xs transition-all hover:border-primary hover:shadow-sm text-left",
-                  isToday ? "ring-2 ring-primary ring-offset-1 bg-primary/5" : ""
+                  "group flex h-16 flex-col items-center justify-between rounded-xl border border-border bg-card p-1.5 text-left text-xs transition-all hover:border-primary hover:shadow-sm sm:h-20 sm:p-2",
+                  isToday
+                    ? "ring-2 ring-primary ring-offset-1 bg-primary/5"
+                    : isSelectedDay
+                    ? "ring-2 ring-indigo-500/70 ring-offset-1 bg-indigo-500/5"
+                    : ""
                 )}
               >
                 <div className="flex w-full items-center justify-between">
-                  <span className={cn("font-bold text-[13px]", isToday ? "text-primary" : "text-foreground")}>
+                  <span className={cn("font-bold text-[12px] sm:text-[13px]", isToday ? "text-primary" : "text-foreground")}>
                     {dayNum}
                   </span>
                   {total > 0 && (
-                    <span className="rounded bg-emerald-50 px-1 py-0.2 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400">
+                    <span className="rounded bg-emerald-50 px-1 py-0.2 text-[9px] font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 sm:text-[10px]">
                       {present}/{total}
                     </span>
                   )}
@@ -1433,11 +1624,11 @@ function MonthCalendarSection({
                         />
                       </div>
                       {late > 0 && (
-                        <p className="text-[10px] text-amber-600 font-medium">{late} late</p>
+                        <p className="hidden text-[10px] font-medium text-amber-600 sm:block">{late} late</p>
                       )}
                     </div>
                   ) : (
-                    <span className="text-[10px] text-muted-foreground">{d > todayIso ? "" : "No logs"}</span>
+                    <span className="hidden text-[10px] text-muted-foreground sm:inline">{d > todayIso ? "" : "No logs"}</span>
                   )}
                 </div>
               </button>
