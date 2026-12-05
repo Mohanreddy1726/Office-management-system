@@ -20,11 +20,11 @@ function plainText(body: string) {
  */
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const sn = (searchParams.get("SN") || "").trim();
+    const url = new URL(req.url);
+    const sn = (url.searchParams.get("SN") || "").trim();
     const conn = await connectToDatabase();
     if (conn) {
-      const cmd = await popPendingAdmsCommand(sn || null);
+      const cmd = await popPendingAdmsCommand(sn || null, `GET ${url.pathname}${url.search}`);
       if (cmd) {
         return plainText(cmd);
       }

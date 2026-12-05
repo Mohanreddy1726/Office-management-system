@@ -24,13 +24,14 @@ function plainText(body: string, status = 200) {
  */
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
+    const url = new URL(req.url);
+    const { searchParams } = url;
     const sn = (searchParams.get("SN") || "DEV-01").trim();
 
     let attStamp = "0";
     const conn = await connectToDatabase();
     if (conn) {
-      const meta = await touchAdmsDeviceHeartbeat(sn);
+      const meta = await touchAdmsDeviceHeartbeat(sn, null, `GET ${url.pathname}${url.search}`);
       attStamp = meta.admsAttStamp || "0";
     }
 
@@ -63,9 +64,10 @@ export async function GET(req: NextRequest) {
  */
 export async function POST(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
+    const url = new URL(req.url);
+    const { searchParams } = url;
     const sn = (searchParams.get("SN") || "DEV-01").trim();
-    const table = (searchParams.get("table") || "").trim().toUpperCase();
+    const table = (searchParams.get("table") || searchParams.get("tablename") || "").trim().toUpperCase();
     const stamp = searchParams.get("Stamp") || searchParams.get("ATTLOGStamp") || "";
 
     const rawBody = await req.text();
@@ -74,8 +76,9 @@ export async function POST(req: NextRequest) {
       return plainText("ERROR: DB unavailable", 500);
     }
 
+    const bodySample = rawBody.replace(/\s+/g, " ").slice(0, 90);
     if (table && table !== "ATTLOG") {
-      await touchAdmsDeviceHeartbeat(sn);
+      await touchAdmsDeviceHeartbeat(sn, null, `POST ${url.pathname}${url.search} body=${bodySample}`);
       return plainText("OK");
     }
 
@@ -85,6 +88,11 @@ export async function POST(req: NextRequest) {
       attStamp: stamp && stamp !== "9999" ? stamp : null,
       punches,
     });
+    await touchAdmsDeviceHeartbeat(
+      sn,
+      null,
+      `POST ${url.pathname}${url.search} parsed=${punches.length} upd=${result.updatedRecords} body=${bodySample}`
+    );
     console.log(`[ADMS POST /iclock/cdata] sn=${sn} table=${table || "ATTLOG"} stamp=${stamp} parsed=${punches.length} updated=${result.updatedRecords}`);
 
     return plainText(`OK: ${punches.length}`);

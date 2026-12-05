@@ -18,6 +18,7 @@ export interface IBiometricDevice extends Document {
   serialNumber?: string;
   admsAttStamp?: string;
   pendingAdmsCommand?: string;
+  admsDebugLogs?: string[];
 }
 
 const BiometricDeviceSchema = new Schema<IBiometricDevice>(
@@ -43,6 +44,7 @@ const BiometricDeviceSchema = new Schema<IBiometricDevice>(
     serialNumber: { type: String },
     admsAttStamp: { type: String },
     pendingAdmsCommand: { type: String },
+    admsDebugLogs: { type: [String], default: [] },
   },
   { timestamps: true }
 );

@@ -676,7 +676,11 @@ function istDateTimeFromTimeLabel(dateStr: string, timeStr?: string | null): Dat
  * Resolves the target BiometricDevice document for an incoming ADMS serial number
  * and records its live online heartbeat.
  */
-export async function touchAdmsDeviceHeartbeat(serialNumber?: string | null, attStamp?: string | null) {
+export async function touchAdmsDeviceHeartbeat(
+  serialNumber?: string | null,
+  attStamp?: string | null,
+  debugNote?: string | null
+) {
   const sn = serialNumber?.trim() || "";
   let dev = sn
     ? await BiometricDevice.findOne({ serialNumber: sn })
@@ -704,7 +708,12 @@ export async function touchAdmsDeviceHeartbeat(serialNumber?: string | null, att
   }
 
   if (dev) {
-    await BiometricDevice.updateOne({ _id: dev._id }, { $set: updateFields });
+    const updateDoc: Record<string, any> = { $set: updateFields };
+    if (debugNote) {
+      const istStamp = new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: true });
+      updateDoc.$push = { admsDebugLogs: { $each: [`[${istStamp}] ${debugNote}`], $slice: -15 } };
+    }
+    await BiometricDevice.updateOne({ _id: dev._id }, updateDoc);
     const storedStamp = updateFields.admsAttStamp || dev.admsAttStamp;
     const safeStamp =
       storedStamp && storedStamp !== "9999" && /^\d{8,}$/.test(storedStamp)
@@ -719,19 +728,27 @@ export async function touchAdmsDeviceHeartbeat(serialNumber?: string | null, att
 /**
  * Updates heartbeat and pops any one-shot ADMS control command queued for this device.
  */
-export async function popPendingAdmsCommand(serialNumber?: string | null): Promise<string | null> {
+export async function popPendingAdmsCommand(
+  serialNumber?: string | null,
+  debugNote?: string | null
+): Promise<string | null> {
   const sn = serialNumber?.trim() || "";
   const filter = sn ? { $or: [{ serialNumber: sn }, { deviceId: "DEV-01" }] } : { deviceId: "DEV-01" };
+  const updateDoc: Record<string, any> = {
+    $set: {
+      status: "Online",
+      lastSync: new Date(),
+      ...(sn ? { serialNumber: sn } : {}),
+    },
+    $unset: { pendingAdmsCommand: "" },
+  };
+  if (debugNote) {
+    const istStamp = new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: true });
+    updateDoc.$push = { admsDebugLogs: { $each: [`[${istStamp}] ${debugNote}`], $slice: -15 } };
+  }
   const dev = await BiometricDevice.findOneAndUpdate(
     filter,
-    {
-      $set: {
-        status: "Online",
-        lastSync: new Date(),
-        ...(sn ? { serialNumber: sn } : {}),
-      },
-      $unset: { pendingAdmsCommand: "" },
-    },
+    updateDoc,
     { sort: { serialNumber: -1 } }
   ).lean();
 

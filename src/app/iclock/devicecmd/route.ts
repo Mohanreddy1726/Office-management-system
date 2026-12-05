@@ -20,11 +20,12 @@ function okText() {
  */
 export async function POST(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const sn = (searchParams.get("SN") || "").trim();
+    const url = new URL(req.url);
+    const sn = (url.searchParams.get("SN") || "").trim();
+    const body = await req.text().catch(() => "");
     const conn = await connectToDatabase();
     if (conn) {
-      await touchAdmsDeviceHeartbeat(sn || null);
+      await touchAdmsDeviceHeartbeat(sn || null, null, `POST ${url.pathname}${url.search} body=${body.slice(0, 80)}`);
     }
   } catch (err) {
     console.error("[ADMS POST /iclock/devicecmd error]", err);

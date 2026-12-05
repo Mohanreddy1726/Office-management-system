@@ -43,9 +43,11 @@ async function handleAdmsFallback(
   }
 
   try {
+    const url = new URL(req.url);
+    const bodySample = req.method === "POST" ? (await req.clone().text().catch(() => "")).slice(0, 80) : "";
     const conn = await connectToDatabase();
     if (conn) {
-      await touchAdmsDeviceHeartbeat(sn);
+      await touchAdmsDeviceHeartbeat(sn, null, `FALLBACK ${req.method} ${url.pathname}${url.search} body=${bodySample}`);
     }
   } catch (err) {
     console.error(`[ADMS /iclock/${subPath} error]`, err);
