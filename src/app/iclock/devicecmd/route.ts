@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
-import { touchAdmsDeviceHeartbeat } from "@/lib/biometric-sync";
+import { recordAdmsCommandCompletion } from "@/lib/biometric-sync";
 
 export const dynamic = "force-dynamic";
 
@@ -23,9 +23,11 @@ export async function POST(req: NextRequest) {
     const url = new URL(req.url);
     const sn = (url.searchParams.get("SN") || "").trim();
     const body = await req.text().catch(() => "");
+    const idMatch = /(?:^|&)ID=(\d+)/i.exec(body.trim());
+    const cmdId = idMatch?.[1] || null;
     const conn = await connectToDatabase();
     if (conn) {
-      await touchAdmsDeviceHeartbeat(sn || null, null, `POST ${url.pathname}${url.search} body=${body.slice(0, 80)}`);
+      await recordAdmsCommandCompletion(sn || null, cmdId);
     }
   } catch (err) {
     console.error("[ADMS POST /iclock/devicecmd error]", err);

@@ -21,7 +21,7 @@ import {
   CalendarCheck2, Clock, Download, Lock, Plus, UserX, Plane,
   LayoutGrid, List, Search, Building2, Shield, ArrowUpRight,
   Fingerprint, CheckCircle2, AlertCircle, XCircle, AlertTriangle,
-  Calendar, Check, X, Sparkles, Filter, ChevronLeft, ChevronRight, HelpCircle, Pencil, Trash2
+  Calendar, Check, X, Sparkles, Filter, ChevronLeft, ChevronRight, HelpCircle, Pencil, Trash2, Cloud
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -85,6 +85,7 @@ export default function AttendancePage() {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [syncingBiometric, setSyncingBiometric] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
   const [loadingAttendance, setLoadingAttendance] = useState(false);
 
   // Sync attendance records from MongoDB Atlas
@@ -153,6 +154,34 @@ export default function AttendancePage() {
       toast.error(`Biometric sync failed: ${err.message}`, { id: "bio-sync" });
     } finally {
       setSyncingBiometric(false);
+    }
+  };
+
+  const handleCloudSync = async () => {
+    try {
+      setCloudSyncing(true);
+      toast.loading("Sending ADMS Cloud Sync command to eSSL K30 Pro (waiting up to 20s)...", { id: "cloud-sync" });
+      const res = await fetch("/api/attendance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cloud_sync", date }),
+      });
+      const json = await res.json();
+      if (Array.isArray(json.records)) {
+        setAttendanceRecords(json.records);
+      }
+      if (res.ok && json.success) {
+        toast.success(json.message || "Cloud Sync complete!", { id: "cloud-sync" });
+      } else {
+        toast.warning(json.message || json.error || "Cloud Sync timed out waiting for terminal.", {
+          id: "cloud-sync",
+          duration: 6000,
+        });
+      }
+    } catch (err: any) {
+      toast.error(`Cloud Sync failed: ${err.message}`, { id: "cloud-sync" });
+    } finally {
+      setCloudSyncing(false);
     }
   };
 
@@ -611,12 +640,22 @@ export default function AttendancePage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={syncingBiometric}
+                    disabled={syncingBiometric || cloudSyncing}
                     className="gap-1.5 text-xs shadow-sm text-primary hover:text-primary border-primary/20 bg-primary/5 hover:bg-primary/10"
                     onClick={handleSyncBiometric}
                   >
                     <Fingerprint className={cn("h-3.5 w-3.5", syncingBiometric && "animate-spin text-primary")} />
                     {syncingBiometric ? "Syncing Biometric..." : "Sync Biometric"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={cloudSyncing || syncingBiometric}
+                    className="gap-1.5 text-xs shadow-sm border-sky-500/30 bg-sky-500/5 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-400"
+                    onClick={handleCloudSync}
+                  >
+                    <Cloud className={cn("h-3.5 w-3.5", cloudSyncing && "animate-pulse text-sky-500")} />
+                    {cloudSyncing ? "Cloud Syncing..." : "Cloud Sync"}
                   </Button>
                   <Button
                     variant="outline"

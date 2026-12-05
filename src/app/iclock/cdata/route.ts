@@ -41,12 +41,12 @@ export async function GET(req: NextRequest) {
       "OPERLOGStamp=9999",
       "ATTPHOTOStamp=None",
       "ErrorDelay=30",
-      "Delay=10",
-      "TransTimes=00:00;14:05",
-      "TransInterval=1",
+      "Delay=15",
+      "TransTimes=23:59",
+      "TransInterval=1440",
       "TransFlag=TransData AttLog OpLog EnrollUser ChgUser",
       "TimeZone=330",
-      "Realtime=1",
+      "Realtime=0",
       "Encrypt=None",
       "ServerVer=2.2.14",
     ];
@@ -88,11 +88,6 @@ export async function POST(req: NextRequest) {
       attStamp: stamp && stamp !== "9999" ? stamp : null,
       punches,
     });
-    await touchAdmsDeviceHeartbeat(
-      sn,
-      null,
-      `POST ${url.pathname}${url.search} parsed=${punches.length} upd=${result.updatedRecords} body=${bodySample}`
-    );
     console.log(`[ADMS POST /iclock/cdata] sn=${sn} table=${table || "ATTLOG"} stamp=${stamp} parsed=${punches.length} updated=${result.updatedRecords}`);
 
     return plainText(`OK: ${punches.length}`);

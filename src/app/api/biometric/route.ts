@@ -4,10 +4,16 @@ import { BiometricDevice, BiometricMapping, UnmappedPunch } from "@/models/Biome
 import { Employee } from "@/models/Employee";
 import { getCurrentUser } from "@/lib/auth";
 import { getMockStore } from "@/lib/mock-db";
-import { reconcileEmployeePunches, syncLiveBiometricHardware, dispatchBiometricSyncThroughBridge } from "@/lib/biometric-sync";
+import {
+  reconcileEmployeePunches,
+  syncLiveBiometricHardware,
+  dispatchBiometricSyncThroughBridge,
+  triggerAdmsCloudSync,
+} from "@/lib/biometric-sync";
 import ZKLib from "node-zklib";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 export async function GET() {
   try {
@@ -71,6 +77,25 @@ export async function POST(req: NextRequest) {
     } = body;
 
     const conn = await connectToDatabase();
+
+    if (action === "cloud_sync") {
+      if (!conn) {
+        return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
+      }
+      const cloudRes = await triggerAdmsCloudSync({ timeoutMs: 21000 });
+      return NextResponse.json({
+        success: cloudRes.reached,
+        status: cloudRes.reached ? "Online" : "Sync Pending",
+        message: cloudRes.reached
+          ? `Cloud Sync complete: ${cloudRes.processed} punch(es) received from eSSL K30 Pro (${cloudRes.updatedRecords} records updated).`
+          : cloudRes.error || "Cloud Sync queued; waiting for terminal poll.",
+        stats: {
+          logCount: cloudRes.processed,
+          updatedRecords: cloudRes.updatedRecords,
+          lastSync: new Date().toISOString(),
+        },
+      });
+    }
 
     if (action === "sync_device" || action === "test_connection") {
       let targetIp = ipAddress;

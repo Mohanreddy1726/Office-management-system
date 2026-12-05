@@ -701,7 +701,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!session) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const now = Date.now();
-      if (!force && now - lastSyncAt < 2_000) return;
+      // Only auto-refresh on tab return if >2 minutes elapsed (manual Sync / Cloud Sync refreshes on demand)
+      if (!force && now - lastSyncAt < 120_000) return;
       lastSyncAt = now;
 
       const isSuperAdmin = session.role === "super_admin";
@@ -720,22 +721,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
 
     runAllSync(true);
-    const fullSyncInterval = setInterval(() => runAllSync(false), 30_000);
-    const attendanceInterval = setInterval(() => {
-      if (!session) return;
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      syncAttendance();
-    }, 10_000);
-    const handleFocus = () => runAllSync(false);
     const handleVisibility = () => {
       if (document.visibilityState === "visible") runAllSync(false);
     };
-    window.addEventListener("focus", handleFocus);
     document.addEventListener("visibilitychange", handleVisibility);
     return () => {
-      clearInterval(fullSyncInterval);
-      clearInterval(attendanceInterval);
-      window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [session, syncEmployeesAsync, syncAttendanceAsync, fetchLeavesAsync, syncNotificationsAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync, syncShiftsAsync]);

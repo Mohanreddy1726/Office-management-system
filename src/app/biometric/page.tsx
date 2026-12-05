@@ -19,7 +19,7 @@ import {
   Fingerprint, Plus, RefreshCw, Upload, Wifi, AlertTriangle,
   CheckCircle2, Cpu, Building2, Calendar, ArrowUpRight, Search,
   LayoutGrid, List, ShieldCheck, FileText, XCircle, HardDrive,
-  Radio, Check, X, Link2, UserCheck, Download, AlertCircle, Clock
+  Radio, Check, X, Link2, UserCheck, Download, AlertCircle, Clock, Cloud
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +39,7 @@ export default function BiometricPage() {
   const [mapOpen, setMapOpen] = useState<{ bio?: string; dev?: string; empId?: string } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
 
   // Sync devices, mappings, and unmapped punches from MongoDB Atlas API
   const refreshBiometricFromApi = useCallback(async () => {
@@ -130,23 +131,6 @@ export default function BiometricPage() {
 
   useEffect(() => {
     refreshBiometricFromApi();
-    const timer = setInterval(() => {
-      if (typeof document === "undefined" || document.visibilityState === "visible") {
-        refreshBiometricFromApi();
-      }
-    }, 10_000);
-    const handleFocus = () => {
-      if (typeof document === "undefined" || document.visibilityState === "visible") {
-        refreshBiometricFromApi();
-      }
-    };
-    window.addEventListener("focus", handleFocus);
-    document.addEventListener("visibilitychange", handleFocus);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", handleFocus);
-      document.removeEventListener("visibilitychange", handleFocus);
-    };
   }, [refreshBiometricFromApi]);
 
   const devName = (id: string) =>
@@ -237,6 +221,31 @@ export default function BiometricPage() {
       toast.error(err.message || "Failed to reach terminal");
     } finally {
       setSyncingId(null);
+    }
+  };
+
+  const handleCloudSync = async () => {
+    setCloudSyncing(true);
+    toast.loading("Sending ADMS Cloud Sync command to eSSL K30 Pro...", { id: "bio-cloud-sync" });
+    try {
+      const res = await fetch("/api/biometric", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cloud_sync" }),
+      });
+      const json = await res.json();
+      await Promise.all([refreshBiometricFromApi(), refreshAttendance()]);
+      if (res.ok && json.success) {
+        toast.success(json.message || "Cloud Sync complete!", { id: "bio-cloud-sync" });
+      } else {
+        toast.warning(json.message || json.error || "Cloud Sync timed out waiting for terminal.", {
+          id: "bio-cloud-sync",
+        });
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Cloud Sync failed", { id: "bio-cloud-sync" });
+    } finally {
+      setCloudSyncing(false);
     }
   };
 
@@ -392,6 +401,16 @@ export default function BiometricPage() {
           description="Manage physical biometric attendance terminals (ZKTeco, eSSL), map badge numbers to employees, and resolve unlinked punch logs."
           actions={
             <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={cloudSyncing}
+                className="gap-1.5 text-xs shadow-sm border-sky-500/30 bg-sky-500/5 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-400"
+                onClick={handleCloudSync}
+              >
+                <Cloud className={cn("h-3.5 w-3.5", cloudSyncing && "animate-pulse text-sky-500")} />
+                {cloudSyncing ? "Cloud Syncing..." : "Cloud Sync"}
+              </Button>
               <Button
                 variant="outline"
                 size="sm"

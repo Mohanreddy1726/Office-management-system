@@ -674,47 +674,45 @@ function istDateTimeFromTimeLabel(dateStr: string, timeStr?: string | null): Dat
 
 /**
  * Resolves the target BiometricDevice document for an incoming ADMS serial number
- * and records its live online heartbeat.
+ * and records its live online heartbeat (rate-limited DB writes for low idle CPU).
  */
 export async function touchAdmsDeviceHeartbeat(
   serialNumber?: string | null,
   attStamp?: string | null,
-  debugNote?: string | null
+  _debugNote?: string | null,
+  extraSet?: Record<string, any>
 ) {
   const sn = serialNumber?.trim() || "";
   let dev = sn
-    ? await BiometricDevice.findOne({ serialNumber: sn })
+    ? await BiometricDevice.findOne({ serialNumber: sn }).select("_id deviceId name admsAttStamp lastSync").lean()
     : null;
   if (!dev) {
     dev =
-      (await BiometricDevice.findOne({ deviceId: "DEV-01" })) ||
-      (await BiometricDevice.findOne({}));
+      (await BiometricDevice.findOne({ deviceId: "DEV-01" }).select("_id deviceId name admsAttStamp lastSync").lean()) ||
+      (await BiometricDevice.findOne({}).select("_id deviceId name admsAttStamp lastSync").lean());
   }
 
-  const updateFields: Record<string, any> = {
-    status: "Online",
-    lastSync: new Date(),
-  };
-  if (sn) updateFields.serialNumber = sn;
-  // Never store sentinel "9999" as an ATTLOG stamp, or future handshakes will ignore new punches
   const isValidAttStamp =
     attStamp &&
     attStamp !== "0" &&
     attStamp !== "None" &&
     attStamp !== "9999" &&
     /^\d{8,}$/.test(attStamp);
-  if (isValidAttStamp) {
-    updateFields.admsAttStamp = attStamp;
-  }
 
   if (dev) {
-    const updateDoc: Record<string, any> = { $set: updateFields };
-    if (debugNote) {
-      const istStamp = new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: true });
-      updateDoc.$push = { admsDebugLogs: { $each: [`[${istStamp}] ${debugNote}`], $slice: -15 } };
+    const staleSync = !dev.lastSync || Date.now() - new Date(dev.lastSync).getTime() > 120_000;
+    const needsWrite = Boolean(isValidAttStamp || extraSet || staleSync || sn);
+    if (needsWrite) {
+      const updateFields: Record<string, any> = {
+        status: "Online",
+        lastSync: new Date(),
+        ...(extraSet || {}),
+      };
+      if (sn) updateFields.serialNumber = sn;
+      if (isValidAttStamp) updateFields.admsAttStamp = attStamp;
+      await BiometricDevice.updateOne({ _id: dev._id }, { $set: updateFields });
     }
-    await BiometricDevice.updateOne({ _id: dev._id }, updateDoc);
-    const storedStamp = updateFields.admsAttStamp || dev.admsAttStamp;
+    const storedStamp = isValidAttStamp ? attStamp : dev.admsAttStamp;
     const safeStamp =
       storedStamp && storedStamp !== "9999" && /^\d{8,}$/.test(storedStamp)
         ? storedStamp
@@ -726,33 +724,56 @@ export async function touchAdmsDeviceHeartbeat(
 }
 
 /**
- * Updates heartbeat and pops any one-shot ADMS control command queued for this device.
+ * Lightweight heartbeat + atomic command pop: avoids DB writes on idle polls
+ * unless a command is queued or lastSync is > 2 minutes old.
  */
 export async function popPendingAdmsCommand(
   serialNumber?: string | null,
-  debugNote?: string | null
+  _debugNote?: string | null
 ): Promise<string | null> {
   const sn = serialNumber?.trim() || "";
   const filter = sn ? { $or: [{ serialNumber: sn }, { deviceId: "DEV-01" }] } : { deviceId: "DEV-01" };
-  const updateDoc: Record<string, any> = {
-    $set: {
-      status: "Online",
-      lastSync: new Date(),
-      ...(sn ? { serialNumber: sn } : {}),
-    },
-    $unset: { pendingAdmsCommand: "" },
-  };
-  if (debugNote) {
-    const istStamp = new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: true });
-    updateDoc.$push = { admsDebugLogs: { $each: [`[${istStamp}] ${debugNote}`], $slice: -15 } };
-  }
-  const dev = await BiometricDevice.findOneAndUpdate(
-    filter,
-    updateDoc,
-    { sort: { serialNumber: -1 } }
-  ).lean();
+  const existing = await BiometricDevice.findOne(filter)
+    .select("_id pendingAdmsCommand lastSync serialNumber")
+    .sort({ serialNumber: -1 })
+    .lean();
 
-  return dev?.pendingAdmsCommand || null;
+  if (!existing) return null;
+
+  if (existing.pendingAdmsCommand) {
+    const popped = await BiometricDevice.findOneAndUpdate(
+      { _id: existing._id },
+      {
+        $set: {
+          status: "Online",
+          lastSync: new Date(),
+          ...(sn ? { serialNumber: sn } : {}),
+        },
+        $unset: { pendingAdmsCommand: "" },
+      }
+    ).lean();
+    return popped?.pendingAdmsCommand || null;
+  }
+
+  // Only refresh lastSync at most once every 2 minutes during idle polls
+  const lastSyncMs = existing.lastSync ? new Date(existing.lastSync).getTime() : 0;
+  if (!lastSyncMs || Date.now() - lastSyncMs > 120_000 || (sn && existing.serialNumber !== sn)) {
+    await BiometricDevice.updateOne(
+      { _id: existing._id },
+      { $set: { status: "Online", lastSync: new Date(), ...(sn ? { serialNumber: sn } : {}) } }
+    );
+  }
+
+  return null;
+}
+
+/**
+ * Marks a queued ADMS command ID as completed when the device posts to /iclock/devicecmd.
+ */
+export async function recordAdmsCommandCompletion(serialNumber?: string | null, cmdId?: string | null) {
+  const extra: Record<string, any> = {};
+  if (cmdId) extra.completedAdmsCommandId = cmdId;
+  await touchAdmsDeviceHeartbeat(serialNumber, null, null, Object.keys(extra).length ? extra : undefined);
 }
 
 /**
@@ -801,8 +822,11 @@ export async function ingestAdmsAttendancePunches(input: {
   attStamp?: string | null;
   punches: Array<{ biometricId: string; punchTime: Date }>;
 }): Promise<{ processed: number; updatedRecords: number; unmappedSaved: number }> {
-  const devMeta = await touchAdmsDeviceHeartbeat(input.serialNumber, input.attStamp);
   const punches = input.punches || [];
+  const devMeta = await touchAdmsDeviceHeartbeat(input.serialNumber, input.attStamp, null, {
+    admsLastBatchCount: punches.length,
+    admsLastIngestAt: new Date(),
+  });
   if (punches.length === 0) {
     return { processed: 0, updatedRecords: 0, unmappedSaved: 0 };
   }
@@ -1015,5 +1039,94 @@ export async function ingestAdmsAttendancePunches(input: {
     processed: punches.length,
     updatedRecords: attBulkOps.length,
     unmappedSaved,
+  };
+}
+
+/**
+ * Triggers an on-demand Cloud ADMS sync by queuing a `DATA QUERY ATTLOG`
+ * command for the device and awaiting up to `timeoutMs` for the K30 Pro to
+ * upload recent punches through Cloudflare -> Vercel -> MongoDB.
+ */
+export async function triggerAdmsCloudSync(options?: {
+  startDate?: string;
+  endDate?: string;
+  timeoutMs?: number;
+}): Promise<{
+  reached: boolean;
+  processed: number;
+  updatedRecords: number;
+  error?: string;
+}> {
+  const timeoutMs = options?.timeoutMs ?? 21000;
+  const todayIst = getISTDateComponents(new Date()).dateStr;
+  const endDate = options?.endDate || todayIst;
+  const startBase = new Date(`${endDate}T00:00:00Z`);
+  startBase.setUTCDate(startBase.getUTCDate() - 3);
+  const startDate = options?.startDate || startBase.toISOString().slice(0, 10);
+
+  const dev =
+    (await BiometricDevice.findOne({ deviceId: "DEV-01" }).select("_id").lean()) ||
+    (await BiometricDevice.findOne({}).select("_id").lean());
+  if (!dev) {
+    return { reached: false, processed: 0, updatedRecords: 0, error: "No biometric device registered." };
+  }
+
+  const startedAt = new Date();
+  const cmdId = String((Math.floor(Date.now() / 1000) % 900000) + 10000);
+  const cmd = `C:${cmdId}:DATA QUERY ATTLOG StartTime=${startDate} 00:00:00\tEndTime=${endDate} 23:59:59`;
+
+  await BiometricDevice.updateOne(
+    { _id: dev._id },
+    {
+      $set: {
+        pendingAdmsCommand: cmd,
+        pendingAdmsCommandId: cmdId,
+        admsLastBatchCount: 0,
+      },
+      $unset: { completedAdmsCommandId: "" },
+    }
+  );
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 600));
+    const latest = await BiometricDevice.findById(dev._id)
+      .select("completedAdmsCommandId admsLastIngestAt admsLastBatchCount")
+      .lean();
+    if (!latest) break;
+
+    const cmdCompleted = latest.completedAdmsCommandId === cmdId;
+    const ingestedAfterStart =
+      latest.admsLastIngestAt && new Date(latest.admsLastIngestAt).getTime() >= startedAt.getTime();
+
+    if (cmdCompleted) {
+      const reconciled = await reconcileAllActiveMappings();
+      return {
+        reached: true,
+        processed: latest.admsLastBatchCount || 0,
+        updatedRecords: reconciled.updatedRecords,
+      };
+    }
+
+    if (ingestedAfterStart) {
+      // Allow a brief settle for multi-chunk uploads or devicecmd acknowledgement
+      await new Promise((r) => setTimeout(r, 1200));
+      const settled = await BiometricDevice.findById(dev._id)
+        .select("admsLastBatchCount")
+        .lean();
+      const reconciled = await reconcileAllActiveMappings();
+      return {
+        reached: true,
+        processed: settled?.admsLastBatchCount || latest.admsLastBatchCount || 0,
+        updatedRecords: reconciled.updatedRecords,
+      };
+    }
+  }
+
+  return {
+    reached: false,
+    processed: 0,
+    updatedRecords: 0,
+    error: "Cloud Sync command queued, but the K30 Pro did not push within 21s. Ensure the terminal is online and retry.",
   };
 }

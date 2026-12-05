@@ -5,10 +5,17 @@ import { Employee } from "@/models/Employee";
 import { AuditLog } from "@/models/AuditLog";
 import { getCurrentUser } from "@/lib/auth";
 import { getMockStore } from "@/lib/mock-db";
-import { reconcileAllActiveMappings, syncLiveBiometricHardware, dispatchBiometricSyncThroughBridge, getISTDateComponents } from "@/lib/biometric-sync";
+import {
+  reconcileAllActiveMappings,
+  syncLiveBiometricHardware,
+  dispatchBiometricSyncThroughBridge,
+  triggerAdmsCloudSync,
+  getISTDateComponents,
+} from "@/lib/biometric-sync";
 import { classifyLoginTime, parseTimeToMinutes } from "@/lib/policies";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 function formatMinsTo12h(totalMins: number): string {
   const h24 = Math.floor(totalMins / 60) % 24;
@@ -97,6 +104,62 @@ export async function POST(req: NextRequest) {
 
     if (action !== "sync_biometric" && !session && !role) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    if (action === "cloud_sync") {
+      const conn = await connectToDatabase();
+      if (!conn) {
+        return NextResponse.json(
+          { error: "Database unavailable. Could not connect to MongoDB Atlas for Cloud Sync." },
+          { status: 503 }
+        );
+      }
+
+      const todayIst = getISTDateComponents(new Date()).dateStr;
+      const targetDate =
+        typeof body.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date)
+          ? body.date
+          : todayIst;
+
+      let startDate: string;
+      let endDate: string;
+      if (targetDate < todayIst) {
+        const endDt = new Date(`${targetDate}T00:00:00Z`);
+        endDt.setUTCDate(endDt.getUTCDate() + 2);
+        const maxEnd = endDt.toISOString().slice(0, 10);
+        startDate = targetDate;
+        endDate = maxEnd > todayIst ? todayIst : maxEnd;
+      } else {
+        const startDt = new Date(`${todayIst}T00:00:00Z`);
+        startDt.setUTCDate(startDt.getUTCDate() - 2);
+        startDate = startDt.toISOString().slice(0, 10);
+        endDate = todayIst;
+      }
+
+      const cloudSyncRes = await triggerAdmsCloudSync({
+        startDate,
+        endDate,
+        timeoutMs: 21000,
+      });
+
+      const rawRecords = await Attendance.find({}).sort({ date: -1, checkIn: 1 });
+      const records = rawRecords.map(formatAttendanceRecord);
+
+      return NextResponse.json({
+        success: cloudSyncRes.reached,
+        reached: cloudSyncRes.reached,
+        records,
+        syncedFrom: "adms_cloud",
+        message: cloudSyncRes.reached
+          ? `Cloud Sync Complete: Pulled ${cloudSyncRes.processed} punch(es) from eSSL K30 Pro (${cloudSyncRes.updatedRecords} attendance record(s) reconciled).`
+          : cloudSyncRes.error || "Cloud Sync queued; K30 Pro did not push within 21s.",
+        summary: {
+          processed: cloudSyncRes.processed,
+          updatedRecords: cloudSyncRes.updatedRecords,
+          startDate,
+          endDate,
+        },
+      });
     }
 
     if (action === "sync_biometric") {
