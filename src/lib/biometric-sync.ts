@@ -48,7 +48,7 @@ export function summarizeDayPunches(
   const last = punches[punches.length - 1];
   const firstComp = getISTDateComponents(first);
 
-  if (punches.length > 1) {
+  if (punches.length > 1 && last.getTime() - first.getTime() >= 2 * 60 * 1000) {
     const checkIn = firstComp.timeStr;
     const checkOut = getISTDateComponents(last).timeStr;
     const totalHours = Math.round(((last.getTime() - first.getTime()) / (1000 * 60 * 60)) * 10) / 10;
@@ -898,13 +898,23 @@ export async function ingestAdmsAttendancePunches(input: {
     let finalDevice = devMeta.name || "eSSL K30 Pro - Main Office";
 
     if (existing) {
-      // Preserve single existing checkIn/checkOut if not backed by an UnmappedPunch doc (e.g. Manual fallback)
+      // Preserve single existing checkIn/checkOut if not already represented by a nearby raw punch
+      const hasNearbyPunch = (dt: Date) =>
+        Array.from(mergedMap.keys()).some((ts) => Math.abs(ts - dt.getTime()) < 90_000);
+
       const existingInDt = istDateTimeFromTimeLabel(group.dateStr, existing.checkIn);
       const existingOutDt = istDateTimeFromTimeLabel(group.dateStr, existing.checkOut);
-      if (existingInDt || existingOutDt) {
-        const withExisting = new Map<number, Date>(mergedMap);
-        if (existingInDt) withExisting.set(existingInDt.getTime(), existingInDt);
-        if (existingOutDt) withExisting.set(existingOutDt.getTime(), existingOutDt);
+      const withExisting = new Map<number, Date>(mergedMap);
+      let addedExisting = false;
+      if (existingInDt && !hasNearbyPunch(existingInDt)) {
+        withExisting.set(existingInDt.getTime(), existingInDt);
+        addedExisting = true;
+      }
+      if (existingOutDt && !hasNearbyPunch(existingOutDt)) {
+        withExisting.set(existingOutDt.getTime(), existingOutDt);
+        addedExisting = true;
+      }
+      if (addedExisting) {
         const reSummarized = summarizeDayPunches(Array.from(withExisting.values()), group.dateStr, todayIst);
         finalCheckIn = reSummarized.checkIn;
         finalCheckOut = reSummarized.checkOut;

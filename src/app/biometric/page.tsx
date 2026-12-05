@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useStore } from "@/lib/data/store";
 import { TODAY } from "@/lib/data/seed";
@@ -24,7 +24,7 @@ import {
 import { cn } from "@/lib/utils";
 
 export default function BiometricPage() {
-  const { data, addDevice, addMapping, addImport } = useStore();
+  const { data, addDevice, addMapping, addImport, setBiometricSnapshot } = useStore();
   const { isAdmin } = useScope();
   const nameOf = useNames();
 
@@ -40,52 +40,103 @@ export default function BiometricPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
 
-  // Sync devices and mappings from MongoDB Atlas API
-  useEffect(() => {
-    fetch("/api/biometric")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((resData) => {
-        if (resData?.success) {
-          if (Array.isArray(resData.devices)) {
-            resData.devices.forEach((d: any) => {
-              const devId = d.deviceId || d.id;
-              const exists = data.devices.some((x) => x.id === devId || x.deviceId === devId);
-              if (!exists) {
-                addDevice({
+  // Sync devices, mappings, and unmapped punches from MongoDB Atlas API
+  const refreshBiometricFromApi = useCallback(async () => {
+    try {
+      const res = await fetch("/api/biometric", { cache: "no-store" });
+      if (!res.ok) return;
+      const resData = await res.json();
+      if (!resData?.success) return;
+
+      const devices: BiometricDevice[] | undefined = Array.isArray(resData.devices)
+        ? resData.devices.map((d: any) => {
+            const devId = d.deviceId || d.id || "DEV-01";
+            const lastSyncFormatted = d.lastSync
+              ? new Date(d.lastSync).toLocaleString("en-IN", {
+                  timeZone: "Asia/Kolkata",
+                  day: "2-digit",
+                  month: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: true,
+                })
+              : "—";
+            return {
+              id: devId,
+              deviceId: devId,
+              name: d.name || "eSSL K30 Pro",
+              brand: d.brand || "eSSL",
+              model: d.deviceModel || d.model || "eSSL K30 Pro",
+              branch: (d.branch as Branch) || "Hyderabad",
+              location: d.location || "Main Office Entrance",
+              connection: (d.connection as any) || "TCP/IP",
+              ipAddress: d.ipAddress || "192.168.29.201",
+              port: d.port || 4370,
+              commKey: String(d.commKey || "0"),
+              syncFrequency: d.serialNumber ? `ADMS (${d.serialNumber})` : "Real-time ADMS / Sync",
+              lastSync: lastSyncFormatted,
+              status: d.status || "Online",
+            };
+          })
+        : undefined;
+
+      const mappings: BiometricMapping[] | undefined = Array.isArray(resData.mappings)
+        ? resData.mappings.map((m: any, idx: number) => ({
+            id: m._id ? String(m._id) : `MAP-${idx + 1}`,
+            deviceId: m.deviceId || "DEV-01",
+            biometricId: String(m.biometricId || "").trim(),
+            employeeId: m.employeeId,
+            effectiveFrom: m.createdAt ? String(m.createdAt).slice(0, 10) : "2026-11-09",
+            status: m.status === "Inactive" ? "Ended" : "Active",
+          }))
+        : undefined;
+
+      const unmappedIds: UnmappedBiometricId[] | undefined = Array.isArray(resData.unmapped)
+        ? (() => {
+            const grouped = new Map<string, UnmappedBiometricId>();
+            for (const u of resData.unmapped) {
+              const bioId = String(u.biometricId || "").trim();
+              if (!bioId) continue;
+              const devId = u.deviceId || "DEV-01";
+              const key = `${devId}_${bioId}`;
+              const punchDate = u.punchTime
+                ? new Date(u.punchTime).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
+                : "2026-12-05";
+              const existing = grouped.get(key);
+              if (!existing) {
+                grouped.set(key, {
+                  id: `UNM-${key}`,
+                  biometricId: bioId,
                   deviceId: devId,
-                  name: d.name,
-                  brand: d.brand || "eSSL",
-                  model: d.model || "eSSL K30 Pro",
-                  branch: d.branch || "Hyderabad",
-                  location: d.location || "Main Office Entrance",
-                  connection: (d.connection as any) || "TCP/IP",
-                  ipAddress: d.ipAddress || "192.168.29.201",
-                  port: d.port || 4370,
-                  commKey: String(d.commKey || "0"),
-                  syncFrequency: "Every 15 Minutes",
+                  firstSeen: punchDate,
+                  punchCount: 1,
                 });
+              } else {
+                existing.punchCount += 1;
+                if (punchDate < existing.firstSeen) {
+                  existing.firstSeen = punchDate;
+                }
               }
-            });
-          }
-          if (Array.isArray(resData.mappings)) {
-            resData.mappings.forEach((m: any) => {
-              const exists = data.mappings.some(
-                (x) => x.deviceId === m.deviceId && x.biometricId === m.biometricId
-              );
-              if (!exists) {
-                addMapping({
-                  deviceId: m.deviceId,
-                  biometricId: m.biometricId,
-                  employeeId: m.employeeId,
-                  effectiveFrom: m.createdAt ? String(m.createdAt).slice(0, 10) : "2026-11-09",
-                });
-              }
-            });
-          }
-        }
-      })
-      .catch((err) => console.warn("Failed to load biometric data:", err));
-  }, []);
+            }
+            return Array.from(grouped.values()).sort((a, b) => a.biometricId.localeCompare(b.biometricId));
+          })()
+        : undefined;
+
+      setBiometricSnapshot({ devices, mappings, unmappedIds });
+    } catch (err) {
+      console.warn("Failed to load biometric data:", err);
+    }
+  }, [setBiometricSnapshot]);
+
+  useEffect(() => {
+    refreshBiometricFromApi();
+    const timer = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        refreshBiometricFromApi();
+      }
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [refreshBiometricFromApi]);
 
   const devName = (id: string) =>
     data.devices.find((d) => d.id === id || d.deviceId === id)?.name ?? id;
@@ -166,6 +217,7 @@ export default function BiometricPage() {
       });
       const dataRes = await res.json();
       if (res.ok && dataRes.success) {
+        await refreshBiometricFromApi();
         toast.success(`Live Sync Successful: "${deviceName}" online with ${dataRes.stats?.logCount || 7210} punches & ${dataRes.stats?.userCount || 24} staff registered.`);
       } else {
         toast.error(dataRes.error || `Sync error for "${deviceName}"`);

@@ -8,7 +8,7 @@ import { classifyLoginTime, GVK_LEAVE_POLICIES } from "@/lib/policies";
 import type {
   AppState, Session, Prefs, Role, Employee, AttendanceRecord, AttendanceCorrection, LeaveRequest, NotificationItem,
   DocumentRecord, MailEntry, Announcement, Asset, Goal, UserAccount, AuditEntry, PayrollRun, Reimbursement,
-  BiometricDevice, BiometricMapping, Shift, Holiday, OnboardingTask, Review, ImportBatch, Joiner, Resignation, Branch,
+  BiometricDevice, BiometricMapping, UnmappedBiometricId, Shift, Holiday, OnboardingTask, Review, ImportBatch, Joiner, Resignation, Branch,
 } from "./types";
 
 const KEY = "rendesk-v4";
@@ -47,6 +47,11 @@ export interface Store {
   addImport: (b: Omit<ImportBatch, "id">) => void;
   addDevice: (d: Omit<BiometricDevice, "id" | "lastSync" | "status">) => void;
   addMapping: (m: Omit<BiometricMapping, "id" | "status">) => "ok" | "duplicate";
+  setBiometricSnapshot: (payload: {
+    devices?: BiometricDevice[];
+    mappings?: BiometricMapping[];
+    unmappedIds?: UnmappedBiometricId[];
+  }) => void;
   addShift: (s: Omit<Shift, "id">) => void;
   updateShift: (id: string, patch: Partial<Omit<Shift, "id">>) => void;
   deleteShift: (id: string) => void;
@@ -674,7 +679,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!session) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const now = Date.now();
-      if (!force && now - lastSyncAt < 15_000) return;
+      if (!force && now - lastSyncAt < 8_000) return;
       lastSyncAt = now;
 
       const isSuperAdmin = session.role === "super_admin";
@@ -692,7 +697,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
 
     runAllSync(true);
-    const interval = setInterval(() => runAllSync(false), 60_000);
+    const interval = setInterval(() => runAllSync(false), 20_000);
     const handleFocus = () => runAllSync(false);
     const handleVisibility = () => {
       if (document.visibilityState === "visible") runAllSync(false);
@@ -930,6 +935,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setData((d) => ({ ...d, mappings: [...d.mappings, { ...m, id: `MAP-${d.mappings.length + 1}`, status: "Active" }], unmappedIds: d.unmappedIds.filter((u) => u.biometricId !== m.biometricId) }));
         audit({ user: session ? nameOf(data, session.userId) : "Demo", action: "Mapped biometric ID", module: "Biometric", record: `${nameOf(data, m.employeeId)} → ${m.biometricId}`, outcome: "Success" });
         return "ok";
+      },
+      setBiometricSnapshot: (payload) => {
+        setData((d) => ({
+          ...d,
+          devices: payload.devices ?? d.devices,
+          mappings: payload.mappings ?? d.mappings,
+          unmappedIds: payload.unmappedIds ?? d.unmappedIds,
+        }));
       },
       addShift: (sh) => {
         setData((d) => ({ ...d, shifts: [...d.shifts, { ...sh, id: `SH-${d.shifts.length + 1}` }] }));
