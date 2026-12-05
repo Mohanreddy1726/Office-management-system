@@ -207,7 +207,10 @@ export default function BiometricPage() {
     try {
       const res = await fetch("/api/biometric", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(session?.role ? { "x-user-role": session.role } : {}),
+        },
         body: JSON.stringify({ action: "sync_device", deviceId }),
       });
       const dataRes = await res.json();
@@ -918,11 +921,13 @@ export default function BiometricPage() {
           open={devOpen}
           onOpenChange={setDevOpen}
           onSubmit={async (d) => {
-            addDevice(d);
             try {
-              await fetch("/api/biometric", {
+              const res = await fetch("/api/biometric", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: {
+                  "Content-Type": "application/json",
+                  ...(session?.role ? { "x-user-role": session.role } : {}),
+                },
                 body: JSON.stringify({
                   action: "create_device",
                   deviceId: d.deviceId,
@@ -937,10 +942,18 @@ export default function BiometricPage() {
                   connection: d.connection,
                 }),
               });
+              const json = await res.json();
+              if (!res.ok || !json.success) {
+                toast.error(json.error || "Failed to register biometric device");
+                return;
+              }
+              addDevice(d);
               await refreshBiometricFromApi();
-            } catch (_) {}
-            setDevOpen(false);
-            toast.success(`Biometric device "${d.name}" registered successfully`);
+              setDevOpen(false);
+              toast.success(`Biometric device "${d.name}" registered successfully`);
+            } catch (err: any) {
+              toast.error(err?.message || "Failed to register biometric device");
+            }
           }}
         />
 
@@ -950,26 +963,28 @@ export default function BiometricPage() {
             init={mapOpen}
             onClose={() => setMapOpen(null)}
             onSubmit={async (m) => {
-              const res = addMapping(m);
-              if (res === "duplicate") {
-                toast.error("That Biometric ID is already actively mapped on this device");
+              const res = await fetch("/api/biometric", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  ...(session?.role ? { "x-user-role": session.role } : {}),
+                },
+                body: JSON.stringify({
+                  action: "map_employee",
+                  deviceId: m.deviceId,
+                  biometricId: m.biometricId,
+                  employeeId: m.employeeId,
+                }),
+              });
+              const json = await res.json();
+              if (!res.ok || !json.success) {
+                toast.error(json.error || "Failed to save biometric mapping");
                 return;
               }
-              try {
-                await fetch("/api/biometric", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                    action: "map_employee",
-                    deviceId: m.deviceId,
-                    biometricId: m.biometricId,
-                    employeeId: m.employeeId,
-                  }),
-                });
-                await Promise.all([refreshBiometricFromApi(), refreshAttendance()]);
-              } catch (_) {}
+              addMapping(m);
+              await Promise.all([refreshBiometricFromApi(), refreshAttendance()]);
               setMapOpen(null);
-              toast.success("Biometric mapping saved successfully");
+              toast.success(json.message || "Biometric mapping saved successfully");
             }}
           />
         )}
@@ -1529,20 +1544,55 @@ function MappingDialog({
 }: {
   init: { bio?: string; dev?: string; empId?: string };
   onClose: () => void;
-  onSubmit: (m: Omit<BiometricMapping, "id" | "status">) => void;
+  onSubmit: (m: Omit<BiometricMapping, "id" | "status">) => Promise<void> | void;
 }) {
   const { data } = useStore();
-  const [emp, setEmp] = useState(init.empId || data.employees[0]?.id || "");
-  const [bio, setBio] = useState(init.bio || "");
-  const [dev, setDev] = useState(init.dev || data.devices[0]?.deviceId || "DEV-1");
-  const [from, setFrom] = useState(TODAY);
-  const [bioType, setBioType] = useState("RFID Smart Card");
-  const [notes, setNotes] = useState("");
+  const activeEmployees = useMemo(
+    () =>
+      data.employees
+        .filter((e) => e.status !== "Inactive" && e.status !== "Resigned")
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [data.employees]
+  );
+  const deviceOptions = useMemo(
+    () =>
+      data.devices.length > 0
+        ? data.devices.map((d) => ({
+            value: d.deviceId,
+            label: `${d.name} (${d.deviceId})`,
+          }))
+        : [{ value: "DEV-01", label: "eSSL K30 Pro - Main Office (DEV-01)" }],
+    [data.devices]
+  );
+  const resolvedInitDev =
+    init.dev && deviceOptions.some((d) => d.value === init.dev)
+      ? init.dev
+      : deviceOptions[0]?.value || "DEV-01";
 
-  const valid = bio.trim().length > 0 && emp && dev;
+  const [emp, setEmp] = useState(init.empId || activeEmployees[0]?.id || "");
+  const [bio, setBio] = useState(init.bio || "");
+  const [dev, setDev] = useState(resolvedInitDev);
+  const [from, setFrom] = useState(TODAY);
+  const [bioType, setBioType] = useState("Fingerprint (Right Thumb)");
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!emp && activeEmployees.length > 0) {
+      setEmp(activeEmployees[0].id);
+    }
+  }, [emp, activeEmployees]);
+
+  useEffect(() => {
+    if (!deviceOptions.some((d) => d.value === dev) && deviceOptions.length > 0) {
+      setDev(deviceOptions[0].value);
+    }
+  }, [dev, deviceOptions]);
+
+  const valid = bio.trim().length > 0 && Boolean(emp) && Boolean(dev) && !saving;
 
   return (
-    <Dialog open onOpenChange={(v) => !v && onClose()}>
+    <Dialog open onOpenChange={(v) => !v && !saving && onClose()}>
       <DialogContent className="max-w-md rounded-2xl p-6">
         <DialogHeader>
           <div className="flex items-center gap-2.5">
@@ -1564,7 +1614,8 @@ function MappingDialog({
               <Sel
                 value={emp}
                 onChange={setEmp}
-                options={data.employees.map((e) => ({
+                placeholder="Select employee"
+                options={activeEmployees.map((e) => ({
                   value: e.id,
                   label: `${e.name} (${e.id}) · ${e.department}`,
                 }))}
@@ -1572,11 +1623,11 @@ function MappingDialog({
             </Field>
           </div>
 
-          <Field label="Biometric Badge / Token ID" required hint="e.g. BIO-1045 or RFID Card Hex">
+          <Field label="Biometric Badge / Token ID" required hint="e.g. 1038 or BIO-1045">
             <Input
               value={bio}
               onChange={(e) => setBio(e.target.value)}
-              placeholder="BIO-1045"
+              placeholder="1038"
               className="h-9 font-mono font-semibold"
             />
           </Field>
@@ -1599,10 +1650,7 @@ function MappingDialog({
             <Sel
               value={dev}
               onChange={setDev}
-              options={data.devices.map((d) => ({
-                value: d.deviceId,
-                label: `${d.name} (${d.deviceId})`,
-              }))}
+              options={deviceOptions}
             />
           </Field>
 
@@ -1623,24 +1671,31 @@ function MappingDialog({
         </div>
 
         <DialogFooter className="gap-2 pt-2 border-t border-border">
-          <Button variant="outline" size="sm" onClick={onClose} className="text-xs">
+          <Button variant="outline" size="sm" onClick={onClose} disabled={saving} className="text-xs">
             Cancel
           </Button>
           <Button
             size="sm"
             disabled={!valid}
-            onClick={() =>
-              onSubmit({
-                employeeId: emp,
-                biometricId: bio.trim(),
-                deviceId: dev,
-                effectiveFrom: from,
-                notes: notes ? `${bioType} — ${notes}` : bioType,
-              })
-            }
+            onClick={async () => {
+              setSaving(true);
+              try {
+                await onSubmit({
+                  employeeId: emp,
+                  biometricId: bio.trim(),
+                  deviceId: dev,
+                  effectiveFrom: from,
+                  notes: notes ? `${bioType} — ${notes}` : bioType,
+                });
+              } catch (err: any) {
+                toast.error(err?.message || "Failed to save biometric mapping");
+              } finally {
+                setSaving(false);
+              }
+            }}
             className="text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
           >
-            Save Biometric Mapping
+            {saving ? "Saving & Reconciling..." : "Save Biometric Mapping"}
           </Button>
         </DialogFooter>
       </DialogContent>

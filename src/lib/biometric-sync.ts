@@ -114,22 +114,25 @@ export async function reconcileEmployeePunches(
 
   const punchesList: Date[] = [];
 
-  // 1. Try to connect to live physical terminal if reachable on LAN
+  // 1. Try to connect to live physical terminal only if reachable on LAN
   try {
     const dev = await BiometricDevice.findOne({ deviceId: "DEV-01" });
     const targetIp = dev?.ipAddress || "192.168.29.201";
     const targetPort = dev?.port || 4370;
-    const zk = new ZKLib(targetIp, targetPort, 4000, 2000, 0, "tcp");
-    await zk.createSocket();
-    const logsRes = await zk.getAttendances();
-    await zk.disconnect();
+    const reachable = await checkTcpPort(targetIp, targetPort, 1200);
+    if (reachable) {
+      const zk = new ZKLib(targetIp, targetPort, 4000, 2000, 0, "tcp");
+      await zk.createSocket();
+      const logsRes = await zk.getAttendances();
+      await zk.disconnect();
 
-    if (Array.isArray(logsRes?.data)) {
-      for (const log of logsRes.data) {
-        if (String(log.deviceUserId).trim() === cleanBioId && log.recordTime) {
-          const d = new Date(log.recordTime);
-          if (!isNaN(d.getTime()) && d.getFullYear() >= 2020) {
-            punchesList.push(d);
+      if (Array.isArray(logsRes?.data)) {
+        for (const log of logsRes.data) {
+          if (String(log.deviceUserId).trim() === cleanBioId && log.recordTime) {
+            const d = new Date(log.recordTime);
+            if (!isNaN(d.getTime()) && d.getFullYear() >= 2020) {
+              punchesList.push(d);
+            }
           }
         }
       }
