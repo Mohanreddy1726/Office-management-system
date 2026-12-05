@@ -21,16 +21,22 @@ export async function GET() {
         UnmappedPunch.find({ resolved: false }).sort({ punchTime: -1 }).limit(200).lean(),
         Employee.find({ status: { $in: ["Active", "Probation", "Pending Verification"] } }, "employeeId name").lean(),
       ]);
-      return NextResponse.json({ success: true, devices, mappings, unmapped, employees });
+      return NextResponse.json(
+        { success: true, devices, mappings, unmapped, employees },
+        { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
+      );
     } else {
       const store = getMockStore();
-      return NextResponse.json({
-        success: true,
-        devices: store.devices,
-        mappings: store.mappings,
-        unmapped: [],
-        employees: store.employees,
-      });
+      return NextResponse.json(
+        {
+          success: true,
+          devices: store.devices,
+          mappings: store.mappings,
+          unmapped: [],
+          employees: store.employees,
+        },
+        { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
+      );
     }
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });

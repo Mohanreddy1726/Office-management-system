@@ -48,7 +48,7 @@ export default function EmployeeDetailPage() {
   const [isResending, setIsResending] = useState(false);
 
   useEffect(() => {
-    fetch("/api/attendance?all=true")
+    fetch("/api/attendance?all=true", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((resData) => {
         if (resData?.success && Array.isArray(resData.records)) {

@@ -44,7 +44,7 @@ export default function EmployeesPage() {
 
   // Load latest attendance records from API on mount
   useEffect(() => {
-    fetch("/api/attendance?all=true")
+    fetch("/api/attendance?all=true", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((resData) => {
         if (resData?.success && Array.isArray(resData.records)) {
@@ -446,7 +446,7 @@ export default function EmployeesPage() {
               }
 
               // Refresh attendance & auto-generated onboarding letters
-              fetch("/api/attendance?all=true")
+              fetch("/api/attendance?all=true", { cache: "no-store" })
                 .then((res) => (res.ok ? res.json() : null))
                 .then((resData) => {
                   if (resData?.success && Array.isArray(resData.records)) {

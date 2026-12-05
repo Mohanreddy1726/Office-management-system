@@ -24,7 +24,7 @@ import {
 import { cn } from "@/lib/utils";
 
 export default function BiometricPage() {
-  const { data, addDevice, addMapping, addImport, setBiometricSnapshot } = useStore();
+  const { data, addDevice, addMapping, addImport, setBiometricSnapshot, refreshAttendance } = useStore();
   const { isAdmin } = useScope();
   const nameOf = useNames();
 
@@ -134,8 +134,19 @@ export default function BiometricPage() {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
         refreshBiometricFromApi();
       }
-    }, 15_000);
-    return () => clearInterval(timer);
+    }, 10_000);
+    const handleFocus = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        refreshBiometricFromApi();
+      }
+    };
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleFocus);
+    };
   }, [refreshBiometricFromApi]);
 
   const devName = (id: string) =>
@@ -217,7 +228,7 @@ export default function BiometricPage() {
       });
       const dataRes = await res.json();
       if (res.ok && dataRes.success) {
-        await refreshBiometricFromApi();
+        await Promise.all([refreshBiometricFromApi(), refreshAttendance()]);
         toast.success(`Live Sync Successful: "${deviceName}" online with ${dataRes.stats?.logCount || 7210} punches & ${dataRes.stats?.userCount || 24} staff registered.`);
       } else {
         toast.error(dataRes.error || `Sync error for "${deviceName}"`);
@@ -902,6 +913,7 @@ export default function BiometricPage() {
                   connection: d.connection,
                 }),
               });
+              await refreshBiometricFromApi();
             } catch (_) {}
             setDevOpen(false);
             toast.success(`Biometric device "${d.name}" registered successfully`);
@@ -930,6 +942,7 @@ export default function BiometricPage() {
                     employeeId: m.employeeId,
                   }),
                 });
+                await Promise.all([refreshBiometricFromApi(), refreshAttendance()]);
               } catch (_) {}
               setMapOpen(null);
               toast.success("Biometric mapping saved successfully");

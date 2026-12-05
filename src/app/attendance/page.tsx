@@ -91,7 +91,7 @@ export default function AttendancePage() {
   const loadAttendance = useCallback(async () => {
     try {
       setLoadingAttendance(true);
-      const res = await fetch("/api/attendance?all=true");
+      const res = await fetch("/api/attendance?all=true", { cache: "no-store" });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.records)) {

@@ -44,6 +44,7 @@ export interface Store {
   bulkConfirmAttendance: (recordIds: string[]) => void;
   lockAttendance: (recordIds: string[]) => void;
   setAttendanceRecords: (records: AttendanceRecord[]) => void;
+  refreshAttendance: () => Promise<void>;
   addImport: (b: Omit<ImportBatch, "id">) => void;
   addDevice: (d: Omit<BiometricDevice, "id" | "lastSync" | "status">) => void;
   addMapping: (m: Omit<BiometricMapping, "id" | "status">) => "ok" | "duplicate";
@@ -302,7 +303,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const fetchLeavesAsync = useCallback(async () => {
     try {
-      const res = await fetch("/api/leave");
+      const res = await fetch("/api/leave", { cache: "no-store" });
       if (res.ok) {
         const resData = await res.json();
         if (resData?.success && Array.isArray(resData.requests)) {
@@ -589,26 +590,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch {}
   }, [session]);
 
+  const syncAttendanceAsync = useCallback(async () => {
+    try {
+      const res = await fetch("/api/attendance?all=true", { cache: "no-store" });
+      if (!res.ok) return;
+      const resData = await res.json();
+      if (resData?.success && Array.isArray(resData.records)) {
+        setData((d) => ({ ...d, attendance: resData.records }));
+      }
+    } catch {
+      // keep existing cached attendance
+    } finally {
+      setAttendanceSynced(true);
+    }
+  }, []);
+
   useEffect(() => {
     const syncEmployees = () => {
       syncEmployeesAsync();
     };
 
     const syncAttendance = () => {
-      fetch("/api/attendance?all=true")
-        .then((res) => (res.ok ? res.json() : null))
-        .then((resData) => {
-          if (resData?.success && Array.isArray(resData.records)) {
-            setData((d) => ({ ...d, attendance: resData.records }));
-          }
-        })
-        .catch(() => {})
-        .finally(() => setAttendanceSynced(true));
+      syncAttendanceAsync();
     };
 
 
     const syncMail = () => {
-      fetch("/api/mail")
+      fetch("/api/mail", { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
         .then((resData) => {
           if (resData?.success && Array.isArray(resData.logs)) {
@@ -652,7 +660,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
 
     const syncAuditLogs = () => {
-      fetch("/api/audit-logs")
+      fetch("/api/audit-logs", { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
         .then((resData) => {
           if (resData?.success && Array.isArray(resData.logs)) {
@@ -679,7 +687,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!session) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const now = Date.now();
-      if (!force && now - lastSyncAt < 8_000) return;
+      if (!force && now - lastSyncAt < 2_000) return;
       lastSyncAt = now;
 
       const isSuperAdmin = session.role === "super_admin";
@@ -697,7 +705,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
 
     runAllSync(true);
-    const interval = setInterval(() => runAllSync(false), 20_000);
+    const fullSyncInterval = setInterval(() => runAllSync(false), 30_000);
+    const attendanceInterval = setInterval(() => {
+      if (!session) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      syncAttendance();
+    }, 10_000);
     const handleFocus = () => runAllSync(false);
     const handleVisibility = () => {
       if (document.visibilityState === "visible") runAllSync(false);
@@ -705,11 +718,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     window.addEventListener("focus", handleFocus);
     document.addEventListener("visibilitychange", handleVisibility);
     return () => {
-      clearInterval(interval);
+      clearInterval(fullSyncInterval);
+      clearInterval(attendanceInterval);
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [session, syncEmployeesAsync, fetchLeavesAsync, syncNotificationsAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync]);
+  }, [session, syncEmployeesAsync, syncAttendanceAsync, fetchLeavesAsync, syncNotificationsAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -738,6 +752,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const s: Store = {
       data, session, prefs, hydrated, attendanceSynced, pendingDocumentsCount,
       refreshEmployees: syncEmployeesAsync,
+      refreshAttendance: syncAttendanceAsync,
       refreshDocuments: syncDocumentsAsync,
       refreshAssets: syncAssetsAsync,
       refreshHolidays: syncHolidaysAsync,
@@ -1727,7 +1742,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
     };
     return s;
-  }, [data, session, prefs, hydrated, attendanceSynced, pendingDocumentsCount, syncEmployeesAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync]);
+  }, [data, session, prefs, hydrated, attendanceSynced, pendingDocumentsCount, syncEmployeesAsync, syncAttendanceAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync]);
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
 }

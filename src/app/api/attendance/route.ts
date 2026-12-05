@@ -63,7 +63,10 @@ export async function GET(req: NextRequest) {
       }
       const rawRecords = await Attendance.find(query).sort({ date: -1, checkIn: 1 }).lean();
       const records = rawRecords.map(formatAttendanceRecord);
-      return NextResponse.json({ success: true, records, date });
+      return NextResponse.json(
+        { success: true, records, date },
+        { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
+      );
     } else {
       const store = getMockStore();
       let records = store.attendances;
@@ -73,7 +76,10 @@ export async function GET(req: NextRequest) {
       if (isEmployee) {
         records = records.filter((r) => r.employeeId === session.employeeId);
       }
-      return NextResponse.json({ success: true, records, date });
+      return NextResponse.json(
+        { success: true, records, date },
+        { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
+      );
     }
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
