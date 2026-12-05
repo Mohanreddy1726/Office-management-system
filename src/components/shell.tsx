@@ -44,6 +44,7 @@ export const NAV: NavGroup[] = [
     group: "Time & Attendance",
     items: [
       { to: "/attendance", label: "Attendance", icon: CalendarCheck, roles: ALL },
+      { to: "/attendance/confirm", label: "Confirm Attendance", icon: ShieldCheck, roles: ALL },
       { to: "/biometric", label: "Biometric Mapping", icon: Fingerprint, roles: A_H },
       { to: "/leave", label: "Leave Management", icon: CalendarDays, roles: ALL },
       { to: "/holidays", label: "Holidays", icon: CalendarHeart, roles: ALL },
@@ -75,6 +76,7 @@ export const BREADCRUMBS: Record<string, string[]> = {
   "/onboarding": ["People", "Onboarding & Exit"],
   "/organization": ["People", "Organization"],
   "/attendance": ["Time & Attendance", "Attendance"],
+  "/attendance/confirm": ["Time & Attendance", "Monthly Confirmation"],
   "/biometric": ["Time & Attendance", "Biometric Mapping"],
   "/leave": ["Time & Attendance", "Leave Management"],
   "/holidays": ["Time & Attendance", "Holidays"],

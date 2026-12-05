@@ -473,6 +473,7 @@ export function seedState(): AppState {
   return {
     employees: [],
     attendance: [],
+    monthlyConfirmations: [],
     corrections: [],
     leaves: [],
     compOffRequests: [],

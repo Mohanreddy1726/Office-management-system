@@ -9,7 +9,7 @@ import type {
   AppState, Session, Prefs, Role, Employee, AttendanceRecord, AttendanceCorrection, LeaveRequest, NotificationItem,
   DocumentRecord, MailEntry, Announcement, Asset, Goal, UserAccount, AuditEntry, PayrollRun, Reimbursement,
   BiometricDevice, BiometricMapping, UnmappedBiometricId, Shift, Holiday, OnboardingTask, Review, ImportBatch, Joiner, Resignation, Branch,
-  CompOffCreditRequest, CompOffBalanceSummary, CompOffDayType,
+  CompOffCreditRequest, CompOffBalanceSummary, CompOffDayType, MonthlyAttendanceConfirmationRecord,
 } from "./types";
 
 const KEY = "rendesk-v4";
@@ -46,6 +46,12 @@ export interface Store {
   lockAttendance: (recordIds: string[]) => void;
   setAttendanceRecords: (records: AttendanceRecord[]) => void;
   refreshAttendance: () => Promise<void>;
+  refreshMonthlyConfirmations: (period?: string) => Promise<void>;
+  confirmMonthlyAttendance: (payload: {
+    employeeId?: string;
+    period: string;
+    remarks?: string;
+  }) => Promise<{ ok: boolean; error?: string; confirmation?: MonthlyAttendanceConfirmationRecord }>;
   addImport: (b: Omit<ImportBatch, "id">) => void;
   addDevice: (d: Omit<BiometricDevice, "id" | "lastSync" | "status">) => void;
   addMapping: (m: Omit<BiometricMapping, "id" | "status">) => "ok" | "duplicate";
@@ -250,6 +256,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
           // Keep cached attendance across reload so Net In-Hand Salary never flickers to 0-LOP before sync; syncAttendance overwrites cleanly from MongoDB
           parsed.data.leaves = [];
+          parsed.data.monthlyConfirmations = Array.isArray(parsed.data.monthlyConfirmations)
+            ? parsed.data.monthlyConfirmations
+            : [];
           parsed.data.compOffRequests = [];
           parsed.data.compOffBalances = {};
           parsed.data.assets = [];
@@ -740,6 +749,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [session]);
 
+  const fetchMonthlyConfirmationsAsync = useCallback(
+    async (period?: string) => {
+      if (!session) return;
+      try {
+        const targetPeriod =
+          period ||
+          (() => {
+            try {
+              return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).slice(0, 7);
+            } catch {
+              return new Date().toISOString().slice(0, 7);
+            }
+          })();
+        const res = await fetch(
+          `/api/attendance/confirm?period=${encodeURIComponent(targetPeriod)}`,
+          {
+            cache: "no-store",
+            headers: actorHeaders(session),
+          }
+        );
+        if (!res.ok) return;
+        const resData = await res.json();
+        if (resData?.success && Array.isArray(resData.confirmations)) {
+          setData((d) => {
+            const others = (d.monthlyConfirmations || []).filter(
+              (c) => c.period !== resData.period
+            );
+            return {
+              ...d,
+              monthlyConfirmations: [...others, ...resData.confirmations],
+            };
+          });
+        }
+      } catch {}
+    },
+    [session, actorHeaders]
+  );
+
   useEffect(() => {
     const syncEmployees = () => {
       syncEmployeesAsync();
@@ -831,6 +878,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
       syncEmployees();
       syncAttendance();
+      fetchMonthlyConfirmationsAsync();
       fetchLeavesAsync();
       fetchCompOffsAsync();
       syncNotifications();
@@ -850,7 +898,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [session, syncEmployeesAsync, syncAttendanceAsync, fetchLeavesAsync, fetchCompOffsAsync, syncNotificationsAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync, syncShiftsAsync]);
+  }, [session, syncEmployeesAsync, syncAttendanceAsync, fetchMonthlyConfirmationsAsync, fetchLeavesAsync, fetchCompOffsAsync, syncNotificationsAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync, syncShiftsAsync]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -880,6 +928,50 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       data, session, prefs, hydrated, attendanceSynced, pendingDocumentsCount,
       refreshEmployees: syncEmployeesAsync,
       refreshAttendance: syncAttendanceAsync,
+      refreshMonthlyConfirmations: fetchMonthlyConfirmationsAsync,
+      confirmMonthlyAttendance: async ({ employeeId, period, remarks }) => {
+        try {
+          const res = await fetch("/api/attendance/confirm", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...actorHeaders(session),
+            },
+            body: JSON.stringify({ employeeId, period, remarks }),
+          });
+          const resData = await res.json().catch(() => null);
+          if (!res.ok || !resData?.success) {
+            return { ok: false, error: resData?.error || "Failed to confirm attendance." };
+          }
+          const savedConf = resData.confirmation as MonthlyAttendanceConfirmationRecord;
+          setData((d) => {
+            const rest = (d.monthlyConfirmations || []).filter(
+              (c) => !(c.employeeId === savedConf.employeeId && c.period === savedConf.period)
+            );
+            return {
+              ...d,
+              monthlyConfirmations: [savedConf, ...rest],
+              attendance: d.attendance.map((a) =>
+                a.employeeId === savedConf.employeeId &&
+                a.date.startsWith(savedConf.period) &&
+                a.confirmation !== "Locked"
+                  ? { ...a, confirmation: "Confirmed" }
+                  : a
+              ),
+            };
+          });
+          audit({
+            user: session ? nameOf(data, session.userId) : "Admin",
+            action: "Confirmed Monthly Attendance",
+            module: "Attendance",
+            record: `${savedConf.employeeName || savedConf.employeeId} (${savedConf.period})`,
+            outcome: "Success",
+          });
+          return { ok: true, confirmation: savedConf };
+        } catch (err: any) {
+          return { ok: false, error: err?.message || "Network error confirming attendance." };
+        }
+      },
       refreshDocuments: syncDocumentsAsync,
       refreshAssets: syncAssetsAsync,
       refreshHolidays: syncHolidaysAsync,

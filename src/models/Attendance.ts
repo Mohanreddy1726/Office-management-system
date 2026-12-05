@@ -87,3 +87,69 @@ AttendanceSchema.index({ employeeId: 1, date: 1 }, { unique: true });
 export const Attendance: Model<IAttendance> =
   mongoose.models.Attendance ||
   mongoose.model<IAttendance>("Attendance", AttendanceSchema);
+
+export interface IMonthlyAttendanceConfirmation extends Document {
+  employeeId: string;
+  employeeName: string;
+  department?: string;
+  branch?: string;
+  period: string; // YYYY-MM
+  status: "Pending" | "Confirmed";
+  confirmedBy: string;
+  confirmedById: string;
+  confirmedByRole: "employee" | "manager" | "hr_admin" | "super_admin";
+  confirmedAt: Date;
+  remarks?: string;
+  snapshot?: {
+    presentDays: number;
+    lateDays: number;
+    halfDays: number;
+    leaveDays: number;
+    absentDays: number;
+    weekOffDays: number;
+    holidayDays: number;
+    lopDays: number;
+  };
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const MonthlyAttendanceConfirmationSchema = new Schema<IMonthlyAttendanceConfirmation>(
+  {
+    employeeId: { type: String, required: true, index: true },
+    employeeName: { type: String, required: true },
+    department: { type: String },
+    branch: { type: String },
+    period: { type: String, required: true, index: true },
+    status: { type: String, enum: ["Pending", "Confirmed"], default: "Confirmed" },
+    confirmedBy: { type: String, required: true },
+    confirmedById: { type: String, required: true },
+    confirmedByRole: {
+      type: String,
+      enum: ["employee", "manager", "hr_admin", "super_admin"],
+      required: true,
+    },
+    confirmedAt: { type: Date, default: Date.now },
+    remarks: { type: String },
+    snapshot: {
+      presentDays: { type: Number, default: 0 },
+      lateDays: { type: Number, default: 0 },
+      halfDays: { type: Number, default: 0 },
+      leaveDays: { type: Number, default: 0 },
+      absentDays: { type: Number, default: 0 },
+      weekOffDays: { type: Number, default: 0 },
+      holidayDays: { type: Number, default: 0 },
+      lopDays: { type: Number, default: 0 },
+    },
+  },
+  { timestamps: true }
+);
+
+MonthlyAttendanceConfirmationSchema.index({ employeeId: 1, period: 1 }, { unique: true });
+
+export const MonthlyAttendanceConfirmation: Model<IMonthlyAttendanceConfirmation> =
+  mongoose.models.MonthlyAttendanceConfirmation ||
+  mongoose.model<IMonthlyAttendanceConfirmation>(
+    "MonthlyAttendanceConfirmation",
+    MonthlyAttendanceConfirmationSchema
+  );

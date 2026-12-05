@@ -19,7 +19,7 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/shell";
 import {
   CalendarCheck2, Clock, Download, Lock, Plus, UserX, Plane,
-  LayoutGrid, List, Search, Building2, Shield, ArrowUpRight,
+  LayoutGrid, List, Search, Building2, Shield, ShieldCheck, ArrowUpRight,
   Fingerprint, CheckCircle2, AlertCircle, XCircle, AlertTriangle,
   Calendar, Check, X, Sparkles, Filter, ChevronLeft, ChevronRight, HelpCircle, Pencil, Trash2, Cloud
 } from "lucide-react";
@@ -685,6 +685,15 @@ export default function AttendancePage() {
                   </Button>
                 </>
               )}
+              <Link href="/attendance/confirm">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 text-xs shadow-sm border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" /> Monthly Confirm
+                </Button>
+              </Link>
               <Button
                 variant="outline"
                 size="sm"

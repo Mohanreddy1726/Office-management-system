@@ -85,6 +85,31 @@ export interface AttendanceRecord {
   deviceUsed?: string;
 }
 
+export interface MonthlyAttendanceConfirmationRecord {
+  id: string;
+  employeeId: string;
+  employeeName?: string;
+  department?: string;
+  branch?: string;
+  period: string; // yyyy-MM
+  status: "Pending" | "Confirmed";
+  confirmedBy: string;
+  confirmedById: string;
+  confirmedByRole: Role;
+  confirmedAt: string;
+  remarks?: string;
+  snapshot?: {
+    presentDays: number;
+    lateDays: number;
+    halfDays: number;
+    leaveDays: number;
+    absentDays: number;
+    weekOffDays: number;
+    holidayDays: number;
+    lopDays: number;
+  };
+}
+
 export interface AttendanceCorrection {
   id: string;
   employeeId: string;
@@ -520,6 +545,7 @@ export interface AuditEntry {
 export interface AppState {
   employees: Employee[];
   attendance: AttendanceRecord[];
+  monthlyConfirmations: MonthlyAttendanceConfirmationRecord[];
   corrections: AttendanceCorrection[];
   leaves: LeaveRequest[];
   compOffRequests: CompOffCreditRequest[];

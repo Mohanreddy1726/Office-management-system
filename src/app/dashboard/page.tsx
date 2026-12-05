@@ -21,6 +21,7 @@ import { payslipFor } from "@/lib/payroll";
 import { classifyLoginTime, computeEmployeeLeaveSummary, evaluateMonthlyAttendancePolicy, getEmployeeWeekOffPolicy, GVK_POLICY } from "@/lib/policies";
 import { RequestCompOffDialog } from "@/components/leave/RequestCompOffDialog";
 import { CompOffApprovalsCard } from "@/components/leave/CompOffApprovalsCard";
+import { MonthlyConfirmBanner } from "@/components/attendance/MonthlyConfirmBanner";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, BarChart, Bar,
   PieChart, Pie, Cell, Legend, AreaChart, Area,
@@ -341,6 +342,8 @@ function AdminDashboard() {
 
   return (
     <div className="space-y-4 sm:space-y-5">
+      <MonthlyConfirmBanner todayIso={realTodayIso} scopedEmployeeIds={scopedIds} targetEmployeeId={adminUid} />
+
       {/* Mobile-First HR / Admin Hero Card */}
       <div className="relative overflow-hidden rounded-2xl border border-primary/15 bg-gradient-to-br from-primary/10 via-card to-emerald-500/5 p-4 shadow-sm sm:p-5">
         <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
@@ -1184,6 +1187,8 @@ function ManagerDashboard() {
 
   return (
     <div className="space-y-4 sm:space-y-5">
+      <MonthlyConfirmBanner todayIso={realTodayIso} scopedEmployeeIds={teamIds} targetEmployeeId={managerUid} />
+
       {/* Mobile-First Manager Hero Card */}
       <div className="relative overflow-hidden rounded-2xl border border-primary/15 bg-gradient-to-br from-primary/10 via-card to-amber-500/5 p-4 shadow-sm sm:p-5">
         <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
@@ -1760,6 +1765,8 @@ function EmployeeDashboard({ me }: { me: any }) {
 
   return (
     <div className="space-y-4 sm:space-y-5">
+      <MonthlyConfirmBanner todayIso={realTodayIso} targetEmployeeId={me.id} />
+
       {/* Native Mobile-First Hero Welcome Card */}
       <div className="relative overflow-hidden rounded-2xl border border-primary/15 bg-gradient-to-br from-primary/10 via-card to-indigo-500/5 p-4 shadow-sm sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
