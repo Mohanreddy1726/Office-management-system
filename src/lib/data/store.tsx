@@ -228,8 +228,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             branches: ["Hyderabad", "Warangal", "Vijayawada", "Visakhapatnam"],
             overnight: false,
           };
-          // Enforce General Shift & official GVK Leave Policies
-          parsed.data.shifts = [generalShift];
+          // Use General Shift only as fallback if no shifts cached yet; syncShiftsAsync hydrates from MongoDB
+          if (!Array.isArray(parsed.data.shifts) || parsed.data.shifts.length === 0) {
+            parsed.data.shifts = [generalShift];
+          }
           parsed.data.leavePolicies = GVK_LEAVE_POLICIES;
 
           // Keep cached attendance across reload so Net In-Hand Salary never flickers to 0-LOP before sync; syncAttendance overwrites cleanly from MongoDB
@@ -509,6 +511,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch {}
   }, [session]);
 
+  const syncShiftsAsync = useCallback(async () => {
+    if (!session) return;
+    try {
+      const res = await fetch("/api/shifts", { cache: "no-store" });
+      if (!res.ok) return;
+      const resData = await res.json();
+      if (resData?.success && Array.isArray(resData.shifts) && resData.shifts.length > 0) {
+        setData((d) => ({ ...d, shifts: resData.shifts }));
+      }
+    } catch {}
+  }, [session]);
+
   const syncEmployeesAsync = useCallback(async () => {
     if (!session) return;
     try {
@@ -700,6 +714,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       syncAssetsAsync();
       syncDocumentsAsync();
       syncHolidaysAsync();
+      syncShiftsAsync();
       if (isAdminOrHr) syncMail();
       if (isSuperAdmin) syncAuditLogs();
     };
@@ -723,7 +738,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [session, syncEmployeesAsync, syncAttendanceAsync, fetchLeavesAsync, syncNotificationsAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync]);
+  }, [session, syncEmployeesAsync, syncAttendanceAsync, fetchLeavesAsync, syncNotificationsAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync, syncShiftsAsync]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -960,8 +975,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }));
       },
       addShift: (sh) => {
-        setData((d) => ({ ...d, shifts: [...d.shifts, { ...sh, id: `SH-${d.shifts.length + 1}` }] }));
+        const newId = `SH-${Date.now()}`;
+        setData((d) => ({ ...d, shifts: [...d.shifts, { ...sh, id: newId }] }));
         audit({ user: session ? nameOf(data, session.userId) : "Demo", action: "Created shift", module: "Attendance", record: sh.name, outcome: "Success" });
+        fetch("/api/shifts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "create", id: newId, shift: sh }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((resData) => {
+            if (resData?.success && Array.isArray(resData.shifts)) {
+              setData((d) => ({ ...d, shifts: resData.shifts }));
+            }
+          })
+          .catch(() => {});
       },
       updateShift: (id, patch) => {
         setData((d) => {
@@ -1015,6 +1043,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           record: patch.name || s?.name || id,
           outcome: "Success",
         });
+        fetch("/api/shifts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "update", id, patch }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((resData) => {
+            if (resData?.success && Array.isArray(resData.shifts)) {
+              setData((d) => ({ ...d, shifts: resData.shifts }));
+            }
+          })
+          .catch(() => {});
       },
       deleteShift: (id) => {
         if (id === "SH-GEN") return;
@@ -1030,6 +1070,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           record: s?.name || id,
           outcome: "Success",
         });
+        fetch("/api/shifts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", id }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((resData) => {
+            if (resData?.success && Array.isArray(resData.shifts)) {
+              setData((d) => ({ ...d, shifts: resData.shifts }));
+            }
+          })
+          .catch(() => {});
       },
       addHoliday: async (h) => {
         if (session?.role !== "super_admin" && session?.role !== "hr_admin") {
