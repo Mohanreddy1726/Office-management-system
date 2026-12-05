@@ -8,7 +8,7 @@ export interface IAttendance extends Document {
   checkIn?: string; // HH:MM
   checkOut?: string; // HH:MM
   totalHours?: number;
-  status: "Present" | "Late" | "Half-day" | "Absent" | "On Leave";
+  status: "Present" | "Late" | "Half-day" | "Absent" | "On Leave" | "Week Off";
   confirmation:
     | "Awaiting Employee"
     | "Awaiting Manager"
@@ -45,7 +45,7 @@ const AttendanceSchema = new Schema<IAttendance>(
     totalHours: { type: Number, default: 0 },
     status: {
       type: String,
-      enum: ["Present", "Late", "Half-day", "Absent", "On Leave"],
+      enum: ["Present", "Late", "Half-day", "Absent", "On Leave", "Week Off"],
       default: "Present",
     },
     confirmation: {

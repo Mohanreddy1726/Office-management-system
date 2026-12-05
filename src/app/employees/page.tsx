@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useStore } from "@/lib/data/store";
 import { BRANCHES, DEPARTMENTS } from "@/lib/data/departments";
+import { getEmployeeWeekOffPolicy } from "@/lib/policies";
 import { PageHeader, KpiCard, Field, EmployeeAvatar } from "@/components/shared";
 import { DataTable, exportCsv, type Column } from "@/components/data-table";
 import { StatusBadge } from "@/components/shared";
@@ -982,6 +983,8 @@ function AddEmployeeDialog({
   const [probationMonths, setProbationMonths] = useState("3");
   const [workEmail, setWorkEmail] = useState("");
   const [biometricId, setBiometricId] = useState("");
+  const [weekOffModeOverride, setWeekOffModeOverride] = useState<"auto" | "fixed" | "flexible">("auto");
+  const [weekOffDay, setWeekOffDay] = useState("Sunday");
 
   // 3. Education & Qualification
   const [qualification, setQualification] = useState("");
@@ -1058,6 +1061,8 @@ function AddEmployeeDialog({
     setProbationMonths("3");
     setWorkEmail("");
     setBiometricId("");
+    setWeekOffModeOverride("auto");
+    setWeekOffDay("Sunday");
     setQualification("");
     setInstitution("");
     setGraduationYear("");
@@ -1117,6 +1122,12 @@ function AddEmployeeDialog({
       return;
     }
     const acc = accountNumber.trim();
+    const resolvedWeekOff = getEmployeeWeekOffPolicy({
+      department,
+      designation,
+      weekOffType: weekOffModeOverride === "auto" ? undefined : weekOffModeOverride,
+      weekOffDay,
+    });
 
     setSubmitting(true);
     try {
@@ -1149,6 +1160,8 @@ function AddEmployeeDialog({
         probationMonths: statusChoice === "Probation" ? (Number(probationMonths) || 3) : 0,
         status: sendVerification ? "Pending Verification" : statusChoice,
         biometricId: biometricId.trim(),
+        weekOffType: resolvedWeekOff.mode,
+        weekOffDay: resolvedWeekOff.defaultDay || "",
 
         // Education
         qualification: qualification.trim(),
@@ -1387,6 +1400,54 @@ function AddEmployeeDialog({
                     ))}
                   </SelectContent>
                 </Select>
+              </Field>
+
+              <Field
+                label="Paid Week Off Rule"
+                hint={
+                  getEmployeeWeekOffPolicy({
+                    department,
+                    designation,
+                    weekOffType: weekOffModeOverride === "auto" ? undefined : weekOffModeOverride,
+                    weekOffDay,
+                  }).description
+                }
+              >
+                <div className="space-y-1.5">
+                  <Select
+                    value={weekOffModeOverride}
+                    onValueChange={(v: "auto" | "fixed" | "flexible") => setWeekOffModeOverride(v)}
+                  >
+                    <SelectTrigger className="h-9 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">
+                        {getEmployeeWeekOffPolicy({ department, designation }).mode === "flexible"
+                          ? "Auto: Flexible Weekday (Telecaller · Auto-Approved)"
+                          : "Auto: Sunday Paid Week Off (Digital / BDE / Ops)"}
+                      </SelectItem>
+                      <SelectItem value="fixed">Fixed Weekday Paid Off</SelectItem>
+                      <SelectItem value="flexible">Flexible Employee Choice (Auto-Approved)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  {(weekOffModeOverride === "fixed" ||
+                    (weekOffModeOverride === "auto" &&
+                      getEmployeeWeekOffPolicy({ department, designation }).mode === "fixed")) && (
+                    <Select value={weekOffDay} onValueChange={setWeekOffDay}>
+                      <SelectTrigger className="h-8 text-[11px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((day) => (
+                          <SelectItem key={day} value={day}>
+                            {day} (Paid Week Off)
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </div>
               </Field>
 
               <Field label="Branch Office" required>

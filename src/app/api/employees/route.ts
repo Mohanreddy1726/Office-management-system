@@ -11,7 +11,8 @@ import { DocumentRecord } from "@/models/Document";
 import { Notification } from "@/models/Notification";
 import { reconcileEmployeePunches } from "@/lib/biometric-sync";
 import { ensureOnboardingLettersForEmployee } from "@/lib/onboarding-letters";
-import { getCurrentUser } from "@/lib/auth";
+import { resolveRequestActor } from "@/lib/auth";
+import { getEmployeeWeekOffPolicy } from "@/lib/policies";
 import { getMockStore } from "@/lib/mock-db";
 import { sendVerificationEmail, getAppUrl } from "@/lib/email";
 import bcrypt from "bcryptjs";
@@ -20,7 +21,7 @@ import mongoose from "mongoose";
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
+    const session = await resolveRequestActor(req);
 
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search") || "";
@@ -174,21 +175,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    let session = await getCurrentUser();
+    const session = await resolveRequestActor(req);
     if (!session || (session.role !== "super_admin" && session.role !== "hr_admin")) {
-      const roleHeader = req.headers.get("x-user-role");
-      if (roleHeader === "super_admin" || roleHeader === "hr_admin") {
-        session = {
-          userId: "ADM-001",
-          employeeId: "ADM-001",
-          email: process.env.SUPERADMIN_EMAIL || "superadmin@gvkedutech.com",
-          name: "Super Admin",
-          role: roleHeader as "super_admin" | "hr_admin",
-          branch: "Headquarters",
-        };
-      } else {
-        return NextResponse.json({ error: "Forbidden. HR or Admin role required." }, { status: 403 });
-      }
+      return NextResponse.json({ error: "Forbidden. HR or Admin role required." }, { status: 403 });
     }
 
     const body = await req.json();
@@ -307,6 +296,19 @@ export async function POST(req: NextRequest) {
         designation: body.designation.trim(),
         department: body.department || "",
         branch: body.branch || "",
+        weekOffType: getEmployeeWeekOffPolicy({
+          department: body.department,
+          designation: body.designation,
+          weekOffType: body.weekOffType,
+          weekOffDay: body.weekOffDay,
+        }).mode,
+        weekOffDay:
+          getEmployeeWeekOffPolicy({
+            department: body.department,
+            designation: body.designation,
+            weekOffType: body.weekOffType,
+            weekOffDay: body.weekOffDay,
+          }).defaultDay || "",
         employmentType: body.employmentType || "",
         reportingManagerId: body.managerId || body.reportingManagerId || undefined,
         status: shouldSendVerification ? "Pending Verification" : (isProbation ? "Probation" : "Active"),
@@ -543,7 +545,7 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
+    const session = await resolveRequestActor(req);
     if (!session || (session.role !== "super_admin" && session.role !== "hr_admin")) {
       return NextResponse.json({ error: "Forbidden. HR or Admin role required." }, { status: 403 });
     }
@@ -574,6 +576,12 @@ export async function PATCH(req: NextRequest) {
         updateData.team = patch.department;
       }
       if (patch.team) updateData.team = patch.team;
+      if (patch.weekOffType === "fixed" || patch.weekOffType === "flexible") {
+        updateData.weekOffType = patch.weekOffType;
+      }
+      if (patch.weekOffDay !== undefined) {
+        updateData.weekOffDay = String(patch.weekOffDay || "").trim();
+      }
       if (patch.phone !== undefined && String(patch.phone).trim()) {
         updateData.phone = String(patch.phone).trim();
       }
@@ -744,10 +752,8 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    const roleHeader = req.headers.get("x-user-role");
-    // Session role is authoritative; if no session (test/mock), check roleHeader
-    const role = session ? session.role : (roleHeader === "super_admin" ? roleHeader : null);
+    const session = await resolveRequestActor(req);
+    const role = session?.role ?? null;
 
     if (!role) {
       return NextResponse.json({ error: "Unauthorized. Please sign in." }, { status: 401 });

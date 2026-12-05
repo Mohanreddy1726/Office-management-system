@@ -102,6 +102,50 @@ export const GVK_LEAVE_POLICIES: LeavePolicy[] = [
   },
 ];
 
+export interface WeekOffPolicyInfo {
+  mode: "fixed" | "flexible";
+  defaultDay: string | null;
+  isTelecaller: boolean;
+  label: string;
+  description: string;
+}
+
+/**
+ * Resolves an employee's Paid Week Off policy:
+ * - Digital & Business Development (BDE) / Operations default to fixed Sunday paid week off.
+ * - Telecallers have a flexible employee-choice week off (apply for chosen weekday, auto-approved).
+ */
+export function getEmployeeWeekOffPolicy(emp?: {
+  department?: string;
+  designation?: string;
+  weekOffType?: string;
+  weekOffDay?: string;
+}): WeekOffPolicyInfo {
+  const dept = (emp?.department || "").toLowerCase().trim();
+  const desig = (emp?.designation || "").toLowerCase().trim();
+  const inferredTelecaller =
+    dept.includes("telecaller") || desig.includes("telecaller") || desig.includes("caller");
+
+  if (emp?.weekOffType === "flexible" || (!emp?.weekOffType && inferredTelecaller)) {
+    return {
+      mode: "flexible",
+      defaultDay: null,
+      isTelecaller: true,
+      label: "Employee Choice Week Off (Auto-Approved)",
+      description: "Apply for your preferred weekday off — automatically approved upon submission.",
+    };
+  }
+
+  const day = (emp?.weekOffDay && emp.weekOffDay.trim()) || "Sunday";
+  return {
+    mode: "fixed",
+    defaultDay: day,
+    isTelecaller: false,
+    label: `${day} (Default Paid Week Off)`,
+    description: `${day} is the default paid weekly off for this department.`,
+  };
+}
+
 export interface EmployeeLeaveSummary {
   year: string;
   monthlyRate: number;
@@ -111,6 +155,8 @@ export interface EmployeeLeaveSummary {
   usedThisMonth: number;
   availableThisMonth: number;
   compOffRemaining: number;
+  compOffEarned: number;
+  compOffUsed: number;
 }
 
 /**
@@ -153,6 +199,7 @@ export function computeEmployeeLeaveSummary(
     (l) =>
       l.employeeId === employeeId &&
       l.type !== "Comp-Off" &&
+      l.type !== "Week Off" &&
       l.startDate.startsWith(year)
   );
 
@@ -167,6 +214,8 @@ export function computeEmployeeLeaveSummary(
   const totalRemaining = Math.max(0, leavesEarned - leavesUsed);
   const availableThisMonth = Math.max(0, 1 - usedThisMonth);
   const compOffRemaining = balances?.["Comp-Off"] ?? 0;
+  const compOffUsed = balances?.["Comp-Off Used"] ?? 0;
+  const compOffEarned = balances?.["Comp-Off Earned"] ?? (compOffRemaining + compOffUsed);
 
   return {
     year,
@@ -177,6 +226,8 @@ export function computeEmployeeLeaveSummary(
     usedThisMonth,
     availableThisMonth,
     compOffRemaining,
+    compOffEarned,
+    compOffUsed,
   };
 }
 
@@ -305,10 +356,28 @@ export function evaluateMonthlyAttendancePolicy(
   let consecutiveAbsentMax = 0;
   let prevAbsentDate: string | null = null;
 
+  const weekOffPolicy = getEmployeeWeekOffPolicy(employee);
+  const approvedWeekOffDates = new Set<string>();
+  for (const lv of approvedLeavesInMonth) {
+    if (lv.type === "Week Off" && lv.startDate) {
+      const endStr = lv.endDate || lv.startDate;
+      let cur = new Date(lv.startDate + "T00:00:00Z");
+      const end = new Date(endStr + "T00:00:00Z");
+      while (!isNaN(cur.getTime()) && !isNaN(end.getTime()) && cur <= end) {
+        approvedWeekOffDates.add(cur.toISOString().slice(0, 10));
+        cur.setUTCDate(cur.getUTCDate() + 1);
+      }
+    }
+  }
+
+  const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
   for (const rec of empMonthAtt) {
-    // Check if employee worked on a Sunday or official holiday -> Comp-Off / Encashment eligible
+    // Check if employee worked on their scheduled weekly off or official holiday -> Comp-Off / Encashment eligible
     const dayOfWeek = new Date(rec.date + "T00:00:00Z").getUTCDay();
-    const isOffDay = dayOfWeek === 0 || holidayDates.has(rec.date);
+    const isFixedOffDay =
+      weekOffPolicy.mode === "fixed" && dayNames[dayOfWeek] === (weekOffPolicy.defaultDay || "Sunday");
+    const isOffDay = isFixedOffDay || approvedWeekOffDates.has(rec.date) || holidayDates.has(rec.date);
     if (isOffDay && rec.checkIn && !["Week Off", "Holiday", "Absent", "Leave"].includes(rec.status)) {
       holidayWorkDays += 1;
     }
@@ -363,9 +432,9 @@ export function evaluateMonthlyAttendancePolicy(
   const halfDayLopDays = halfDayAfterNoonCount * 0.5;
   const absentLopDays = absentDays;
 
-  // Monthly paid leave cap check (1 leave/month in 1st year or months 1-11 post confirmation; Comp-Off excluded)
+  // Monthly paid leave cap check (1 leave/month in 1st year or months 1-11 post confirmation; Comp-Off & Week Off excluded)
   const paidLeavesTakenInMonth = approvedLeavesInMonth
-    .filter((l) => l.type !== "Comp-Off")
+    .filter((l) => l.type !== "Comp-Off" && l.type !== "Week Off")
     .reduce((sum, l) => sum + (l.days || 1), 0);
 
   const isTwelfthMonthAfterConfirmation = checkIsTwelfthMonth(employee?.joiningDate, period);
@@ -450,6 +519,7 @@ export function validateLeavePolicyRequest(params: {
   existingLeaves: LeaveRequest[];
   employeeId: string;
   todayIso?: string;
+  weekOffMode?: "fixed" | "flexible";
 }): LeavePolicyValidation {
   let todayIso = params.todayIso;
   if (!todayIso) {
@@ -460,6 +530,7 @@ export function validateLeavePolicyRequest(params: {
     }
   }
 
+  const isWeekOff = params.type === "Week Off";
   const targetMonth = params.startDate.slice(0, 7);
   const monthsWorked = getMonthsSinceJoining(params.joiningDate, params.startDate);
   const isFirstYear = monthsWorked < 12;
@@ -473,8 +544,8 @@ export function validateLeavePolicyRequest(params: {
       (params.reasonCategory || "").toLowerCase().includes("emergency")
   );
 
-  // At least 1 day in advance means startDate > todayIso
-  const isAdvanceNoticeMet = params.startDate > todayIso;
+  // At least 1 day in advance means startDate > todayIso (Week Off employee choice does not require advance block)
+  const isAdvanceNoticeMet = isWeekOff ? true : params.startDate > todayIso;
 
   const usedInTargetMonth = params.existingLeaves
     .filter(
@@ -482,19 +553,24 @@ export function validateLeavePolicyRequest(params: {
         l.employeeId === params.employeeId &&
         l.status !== "Rejected" &&
         l.type !== "Comp-Off" &&
+        l.type !== "Week Off" &&
         l.startDate.startsWith(targetMonth)
     )
     .reduce((sum, l) => sum + (l.days || 1), 0);
 
   const isTwelfthPostConfirm = checkIsTwelfthMonth(params.joiningDate, targetMonth);
-  const monthlyAllowance = params.type === "Comp-Off" || isTwelfthPostConfirm ? 99 : 1;
-  const totalWithRequest = params.type === "Comp-Off" ? 0 : usedInTargetMonth + params.days;
+  const monthlyAllowance =
+    params.type === "Comp-Off" || isWeekOff || isTwelfthPostConfirm ? 99 : 1;
+  const totalWithRequest =
+    params.type === "Comp-Off" || isWeekOff ? 0 : usedInTargetMonth + params.days;
   const excessDaysAsLop = Math.max(0, totalWithRequest - monthlyAllowance);
 
   const warnings: string[] = [];
   let blockingError: string | undefined;
 
-  if (!isAdvanceNoticeMet && !isExtenuating) {
+  if (isWeekOff && params.weekOffMode === "flexible") {
+    warnings.push("Telecaller / Flexible Week Off: automatically approved on submission without deducting leave quota.");
+  } else if (!isAdvanceNoticeMet && !isExtenuating) {
     blockingError =
       "Policy requires leave approval at least 1 day in advance. For same-day/past dates, select an extenuating category (Accident / Medical Emergency or Bereavement / Demise).";
     warnings.push(

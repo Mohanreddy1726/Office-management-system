@@ -9,6 +9,7 @@ import type {
   AppState, Session, Prefs, Role, Employee, AttendanceRecord, AttendanceCorrection, LeaveRequest, NotificationItem,
   DocumentRecord, MailEntry, Announcement, Asset, Goal, UserAccount, AuditEntry, PayrollRun, Reimbursement,
   BiometricDevice, BiometricMapping, UnmappedBiometricId, Shift, Holiday, OnboardingTask, Review, ImportBatch, Joiner, Resignation, Branch,
+  CompOffCreditRequest, CompOffBalanceSummary, CompOffDayType,
 } from "./types";
 
 const KEY = "rendesk-v4";
@@ -59,12 +60,25 @@ export interface Store {
   refreshHolidays: () => Promise<void>;
   addHoliday: (h: Omit<Holiday, "id">) => Promise<{ ok: boolean; error?: string }>;
   deleteHoliday: (id: string) => Promise<{ ok: boolean; error?: string }>;
-  // leave
-  applyLeave: (l: Omit<LeaveRequest, "id" | "timeline" | "status">) => void;
+  // leave & comp-off
+  applyLeave: (l: Omit<LeaveRequest, "id" | "timeline" | "status">) => Promise<{ ok: boolean; autoApproved?: boolean; error?: string }>;
   decideLeave: (id: string, decision: "Approved" | "Rejected" | "Clarification", note: string) => void;
   deleteLeave: (id: string) => void;
   refreshLeaves: () => Promise<void>;
   setLeaveRecords: (records: LeaveRequest[]) => void;
+  refreshCompOffs: () => Promise<void>;
+  requestCompOff: (payload: {
+    employeeId?: string;
+    workedDate: string;
+    days: number;
+    dayType: CompOffDayType;
+    reason: string;
+  }) => Promise<{ ok: boolean; error?: string; request?: CompOffCreditRequest }>;
+  decideCompOff: (
+    id: string,
+    decision: "Approved" | "Rejected",
+    note: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   // payroll
   createPayrollRun: (period: string) => void;
   advancePayroll: (id: string, to: PayrollRun["status"], by: string, note?: string) => void;
@@ -236,6 +250,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
           // Keep cached attendance across reload so Net In-Hand Salary never flickers to 0-LOP before sync; syncAttendance overwrites cleanly from MongoDB
           parsed.data.leaves = [];
+          parsed.data.compOffRequests = [];
+          parsed.data.compOffBalances = {};
           parsed.data.assets = [];
           parsed.data.notifications = [];
           parsed.data.announcements = [];
@@ -303,9 +319,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       .catch(() => {});
   }, []);
 
+  const actorHeaders = useCallback(
+    (sess: Session | null): Record<string, string> => {
+      if (!sess) return {};
+      const headers: Record<string, string> = {
+        "x-user-role": sess.role,
+        "x-user-id": sess.userId,
+      };
+      if (sess.employeeId) headers["x-employee-id"] = sess.employeeId;
+      if (sess.name) headers["x-user-name"] = sess.name;
+      if (sess.email) headers["x-user-email"] = sess.email;
+      return headers;
+    },
+    []
+  );
+
   const fetchLeavesAsync = useCallback(async () => {
     try {
-      const res = await fetch("/api/leave", { cache: "no-store" });
+      const res = await fetch("/api/leave", {
+        cache: "no-store",
+        headers: actorHeaders(session),
+      });
       if (res.ok) {
         const resData = await res.json();
         if (resData?.success && Array.isArray(resData.requests)) {
@@ -336,15 +370,37 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }));
 
           setData((d) => {
-            let updatedBalances = d.leaveBalances;
+            let updatedBalances = { ...d.leaveBalances };
+            const updatedCompOffBalances: Record<string, CompOffBalanceSummary> = {
+              ...(d.compOffBalances || {}),
+            };
+            if (resData.compOffBalances && typeof resData.compOffBalances === "object") {
+              for (const [empId, co] of Object.entries<any>(resData.compOffBalances)) {
+                updatedCompOffBalances[empId] = {
+                  total: Number(co?.total ?? 0),
+                  used: Number(co?.used ?? 0),
+                  remaining: Number(co?.remaining ?? 0),
+                };
+                updatedBalances[empId] = {
+                  ...(updatedBalances[empId] || {}),
+                  "Comp-Off": Number(co?.remaining ?? 0),
+                  "Comp-Off Earned": Number(co?.total ?? 0),
+                  "Comp-Off Used": Number(co?.used ?? 0),
+                };
+              }
+            }
             if (resData.balance?.employeeId) {
               const b = resData.balance;
-              updatedBalances = {
-                ...updatedBalances,
-                [b.employeeId]: {
-                  "Emergency Leave": b.casualLeave?.remaining ?? 10,
-                  "Comp-Off": b.compOff?.remaining ?? 0,
-                },
+              const coTotal = Number(b.compOff?.total ?? 0);
+              const coUsed = Number(b.compOff?.used ?? 0);
+              const coRem = Number(b.compOff?.remaining ?? 0);
+              updatedCompOffBalances[b.employeeId] = { total: coTotal, used: coUsed, remaining: coRem };
+              updatedBalances[b.employeeId] = {
+                ...(updatedBalances[b.employeeId] || {}),
+                "Emergency Leave": b.casualLeave?.remaining ?? 10,
+                "Comp-Off": coRem,
+                "Comp-Off Earned": coTotal,
+                "Comp-Off Used": coUsed,
               };
             }
 
@@ -352,6 +408,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               ...d,
               leaves: serverLeaves.sort((a, b) => b.startDate.localeCompare(a.startDate)),
               leaveBalances: updatedBalances,
+              compOffBalances: updatedCompOffBalances,
             };
           });
         }
@@ -359,7 +416,48 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.warn("[syncLeaves error]", err);
     }
-  }, []);
+  }, [session, actorHeaders]);
+
+  const fetchCompOffsAsync = useCallback(async () => {
+    try {
+      const res = await fetch("/api/comp-off", {
+        cache: "no-store",
+        headers: actorHeaders(session),
+      });
+      if (!res.ok) return;
+      const resData = await res.json();
+      if (!resData?.success) return;
+      setData((d) => {
+        const updatedBalances = { ...d.leaveBalances };
+        const updatedCompOffBalances: Record<string, CompOffBalanceSummary> = {
+          ...(d.compOffBalances || {}),
+        };
+        if (resData.compOffBalances && typeof resData.compOffBalances === "object") {
+          for (const [empId, co] of Object.entries<any>(resData.compOffBalances)) {
+            updatedCompOffBalances[empId] = {
+              total: Number(co?.total ?? 0),
+              used: Number(co?.used ?? 0),
+              remaining: Number(co?.remaining ?? 0),
+            };
+            updatedBalances[empId] = {
+              ...(updatedBalances[empId] || {}),
+              "Comp-Off": Number(co?.remaining ?? 0),
+              "Comp-Off Earned": Number(co?.total ?? 0),
+              "Comp-Off Used": Number(co?.used ?? 0),
+            };
+          }
+        }
+        return {
+          ...d,
+          compOffRequests: Array.isArray(resData.requests) ? resData.requests : d.compOffRequests,
+          leaveBalances: updatedBalances,
+          compOffBalances: updatedCompOffBalances,
+        };
+      });
+    } catch (err) {
+      console.warn("[syncCompOffs error]", err);
+    }
+  }, [session, actorHeaders]);
 
   const syncNotificationsAsync = useCallback(async () => {
     try {
@@ -538,7 +636,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const syncEmployeesAsync = useCallback(async () => {
     if (!session) return;
     try {
-      const res = await fetch("/api/employees", { cache: "no-store" });
+      const res = await fetch("/api/employees", { cache: "no-store", headers: actorHeaders(session) });
       if (!res.ok) return;
       const resData = await res.json();
       if (resData?.success && Array.isArray(resData.employees)) {
@@ -608,6 +706,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               ifscCode: b?.ifscCode || dbEmp.ifscCode || undefined,
               bankLast4: b?.bankLast4 || (b?.accountNumber ? b.accountNumber.slice(-4) : undefined) || dbEmp.bankLast4 || undefined,
               paymentMethod: dbEmp.paymentMethod || undefined,
+              weekOffType: dbEmp.weekOffType || undefined,
+              weekOffDay: dbEmp.weekOffDay || undefined,
             };
           });
           return { ...d, employees: authoritativeEmployees };
@@ -732,6 +832,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       syncEmployees();
       syncAttendance();
       fetchLeavesAsync();
+      fetchCompOffsAsync();
       syncNotifications();
       syncAssetsAsync();
       syncDocumentsAsync();
@@ -749,7 +850,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [session, syncEmployeesAsync, syncAttendanceAsync, fetchLeavesAsync, syncNotificationsAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync, syncShiftsAsync]);
+  }, [session, syncEmployeesAsync, syncAttendanceAsync, fetchLeavesAsync, fetchCompOffsAsync, syncNotificationsAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync, syncShiftsAsync]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -906,7 +1007,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ),
         }));
         if (!skipApi) {
-          fetch(`/api/employees?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch((err) => {
+          fetch(`/api/employees?id=${encodeURIComponent(id)}`, {
+            method: "DELETE",
+            headers: actorHeaders(session),
+          }).catch((err) => {
             console.error("Failed to delete employee on server:", err);
           });
         }
@@ -1148,7 +1252,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           return { ok: false, error: "Network error while deleting holiday." };
         }
       },
-      applyLeave: (l) => {
+      applyLeave: async (l) => {
         const tempId = `LV-${Date.now()}`;
         const newLeave: LeaveRequest = {
           ...l,
@@ -1160,35 +1264,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ...d,
           leaves: [newLeave, ...d.leaves],
         }));
-        audit({
-          user: session ? nameOf(data, session.userId) : "Demo",
-          action: "Applied for leave",
-          module: "Leave",
-          record: `${nameOf(data, l.employeeId)} ${l.type}`,
-          outcome: "Success",
-        });
 
-        // Immediately persist to backend MongoDB Atlas
-        fetch("/api/leave", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(l),
-        })
-          .then((res) => (res.ok ? res.json() : null))
-          .then((resData) => {
-            if (resData?.success && resData.leave?.id) {
-              setData((d) => ({
-                ...d,
-                leaves: d.leaves.map((item) =>
-                  item.id === tempId ? { ...item, id: resData.leave.id } : item
-                ),
-              }));
-            }
-            fetchLeavesAsync();
-          })
-          .catch((err) => {
-            console.error("Failed to persist leave request:", err);
+        try {
+          const res = await fetch("/api/leave", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...actorHeaders(session),
+            },
+            body: JSON.stringify(l),
           });
+          const resData = await res.json().catch(() => null);
+          if (!res.ok || !resData?.success) {
+            setData((d) => ({ ...d, leaves: d.leaves.filter((x) => x.id !== tempId) }));
+            return { ok: false, error: resData?.error || "Failed to submit application." };
+          }
+          if (resData.leave) {
+            setData((d) => ({
+              ...d,
+              leaves: d.leaves.map((item) =>
+                item.id === tempId ? { ...item, ...resData.leave, id: resData.leave.id } : item
+              ),
+            }));
+          }
+          audit({
+            user: session ? nameOf(data, session.userId) : "Demo",
+            action: resData.autoApproved ? "Auto-Approved Week Off" : "Applied for leave",
+            module: "Leave",
+            record: `${nameOf(data, l.employeeId)} ${l.type}`,
+            outcome: "Success",
+          });
+          await Promise.all([
+            fetchLeavesAsync(),
+            ...(resData.autoApproved ? [syncAttendanceAsync()] : []),
+          ]);
+          return { ok: true, autoApproved: Boolean(resData.autoApproved) };
+        } catch (err: any) {
+          return { ok: false, error: err?.message || "Network error submitting request." };
+        }
       },
       decideLeave: (id, decision, note) => {
         const stampTime = stamp();
@@ -1228,10 +1341,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // Immediately persist decision to backend MongoDB Atlas
         fetch("/api/leave", {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...actorHeaders(session),
+          },
           body: JSON.stringify({ leaveId: id, decision, note }),
         })
-          .then(() => fetchLeavesAsync())
+          .then(() => Promise.all([fetchLeavesAsync(), syncAttendanceAsync()]))
           .catch((err) => {
             console.error("Failed to persist leave decision:", err);
           });
@@ -1241,7 +1357,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ...d,
           leaves: d.leaves.filter((l) => l.id !== id && (l as any)._id !== id),
         }));
-        fetch(`/api/leave?id=${encodeURIComponent(id)}`, { method: "DELETE" })
+        fetch(`/api/leave?id=${encodeURIComponent(id)}`, {
+          method: "DELETE",
+          headers: actorHeaders(session),
+        })
           .then(() => fetchLeavesAsync())
           .catch((err) => {
             console.error("Failed to delete leave on server:", err);
@@ -1258,6 +1377,62 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       refreshLeaves: fetchLeavesAsync,
       setLeaveRecords: (records) => {
         setData((d) => ({ ...d, leaves: records }));
+      },
+      refreshCompOffs: fetchCompOffsAsync,
+      requestCompOff: async (payload) => {
+        try {
+          const res = await fetch("/api/comp-off", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...actorHeaders(session),
+            },
+            body: JSON.stringify(payload),
+          });
+          const resData = await res.json().catch(() => null);
+          if (!res.ok || !resData?.success) {
+            return { ok: false, error: resData?.error || "Failed to request Comp-Off." };
+          }
+          await fetchCompOffsAsync();
+          audit({
+            user: session ? nameOf(data, session.userId) : "Employee",
+            action: "Requested Comp-Off credit",
+            module: "Leave",
+            record: `${payload.workedDate} (+${payload.days}d)`,
+            outcome: "Success",
+          });
+          return { ok: true, request: resData.request };
+        } catch (err: any) {
+          return { ok: false, error: err?.message || "Network error requesting Comp-Off." };
+        }
+      },
+      decideCompOff: async (id, decision, note) => {
+        try {
+          const res = await fetch("/api/comp-off", {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              ...actorHeaders(session),
+            },
+            body: JSON.stringify({ id, decision, note }),
+          });
+          const resData = await res.json().catch(() => null);
+          if (!res.ok || !resData?.success) {
+            return { ok: false, error: resData?.error || `Failed to ${decision.toLowerCase()} Comp-Off.` };
+          }
+          await Promise.all([fetchCompOffsAsync(), fetchLeavesAsync()]);
+          audit({
+            user: session ? nameOf(data, session.userId) : "Admin",
+            action: `Comp-Off ${decision}`,
+            module: "Leave",
+            record: id,
+            outcome: "Success",
+            details: note,
+          });
+          return { ok: true };
+        } catch (err: any) {
+          return { ok: false, error: err?.message || "Network error updating Comp-Off." };
+        }
       },
       createPayrollRun: (period) => {
         const eligible = data.employees.filter((e) => e.status !== "Inactive" && e.status !== "Resigned");

@@ -41,6 +41,8 @@ export interface Employee {
   paymentMethod?: string;
   salaryStructureId?: string;
   leftDate?: string;
+  weekOffType?: "fixed" | "flexible";
+  weekOffDay?: string;
   // Personal & Identity
   bloodGroup?: string;
   maritalStatus?: "Single" | "Married" | "Other";
@@ -101,8 +103,32 @@ export interface AttendanceCorrection {
   decisionNote?: string;
 }
 
-export type LeaveType = "Emergency Leave" | "Comp-Off" | "Casual Leave" | "Sick Leave";
+export type LeaveType = "Emergency Leave" | "Comp-Off" | "Week Off" | "Casual Leave" | "Sick Leave";
 export type LeaveStage = "Submitted" | "Manager Review" | "HR Review" | "Approved" | "Rejected" | "Clarification";
+
+export type CompOffDayType = "Sunday / Week Off" | "Public Holiday" | "Compensational Work";
+export interface CompOffCreditRequest {
+  id: string;
+  employeeId: string;
+  employeeName?: string;
+  department?: string;
+  branch?: string;
+  workedDate: string;
+  days: number;
+  dayType: CompOffDayType;
+  reason: string;
+  status: "Pending" | "Approved" | "Rejected";
+  decisionNote?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  createdAt?: string;
+}
+
+export interface CompOffBalanceSummary {
+  total: number;
+  used: number;
+  remaining: number;
+}
 
 export interface LeaveRequest {
   id: string;
@@ -496,6 +522,8 @@ export interface AppState {
   attendance: AttendanceRecord[];
   corrections: AttendanceCorrection[];
   leaves: LeaveRequest[];
+  compOffRequests: CompOffCreditRequest[];
+  compOffBalances: Record<string, CompOffBalanceSummary>;
   leavePolicies: LeavePolicy[];
   leaveBalances: Record<string, Record<string, number>>; // employeeId -> type -> balance
   shifts: Shift[];

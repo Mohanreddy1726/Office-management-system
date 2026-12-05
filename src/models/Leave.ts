@@ -1,6 +1,6 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
 
-export type LeaveType = "Emergency Leave" | "Comp-Off" | "Casual Leave" | "Sick Leave";
+export type LeaveType = "Emergency Leave" | "Comp-Off" | "Week Off" | "Casual Leave" | "Sick Leave";
 export type LeaveStage =
   | "Submitted"
   | "Manager Review"
@@ -53,7 +53,7 @@ const LeaveRequestSchema = new Schema<ILeaveRequest>(
     branch: { type: String, default: "Headquarters" },
     leaveType: {
       type: String,
-      enum: ["Emergency Leave", "Comp-Off", "Casual Leave", "Sick Leave"],
+      enum: ["Emergency Leave", "Comp-Off", "Week Off", "Casual Leave", "Sick Leave"],
       required: true,
     },
     type: { type: String },
@@ -136,3 +136,68 @@ const LeaveBalanceSchema = new Schema<ILeaveBalance>({
 export const LeaveBalance: Model<ILeaveBalance> =
   mongoose.models.LeaveBalance ||
   mongoose.model<ILeaveBalance>("LeaveBalance", LeaveBalanceSchema);
+
+export type CompOffDayType = "Sunday / Week Off" | "Public Holiday" | "Compensational Work";
+export type CompOffStatus = "Pending" | "Approved" | "Rejected";
+
+export interface ICompOffRequest extends Document {
+  employeeId: string;
+  employeeName: string;
+  department: string;
+  branch?: string;
+  workedDate: string; // YYYY-MM-DD
+  days: number; // 1 or 0.5
+  dayType: CompOffDayType;
+  reason: string;
+  status: CompOffStatus;
+  decisionNote?: string;
+  reviewedBy?: string;
+  reviewedAt?: Date;
+  timeline: Array<{
+    stage: string;
+    actor: string;
+    at: Date | string;
+    note?: string;
+  }>;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const CompOffRequestSchema = new Schema<ICompOffRequest>(
+  {
+    employeeId: { type: String, required: true, index: true },
+    employeeName: { type: String, required: true },
+    department: { type: String, default: "Operations" },
+    branch: { type: String, default: "Headquarters" },
+    workedDate: { type: String, required: true, index: true },
+    days: { type: Number, required: true, default: 1 },
+    dayType: {
+      type: String,
+      enum: ["Sunday / Week Off", "Public Holiday", "Compensational Work"],
+      default: "Sunday / Week Off",
+    },
+    reason: { type: String, required: true },
+    status: {
+      type: String,
+      enum: ["Pending", "Approved", "Rejected"],
+      default: "Pending",
+      index: true,
+    },
+    decisionNote: { type: String },
+    reviewedBy: { type: String },
+    reviewedAt: { type: Date },
+    timeline: [
+      {
+        stage: { type: String },
+        actor: { type: String },
+        at: { type: Schema.Types.Mixed, default: Date.now },
+        note: { type: String },
+      },
+    ],
+  },
+  { timestamps: true }
+);
+
+export const CompOffRequest: Model<ICompOffRequest> =
+  mongoose.models.CompOffRequest ||
+  mongoose.model<ICompOffRequest>("CompOffRequest", CompOffRequestSchema);

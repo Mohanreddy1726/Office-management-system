@@ -6,7 +6,7 @@ import {
   Users, UserCheck, CalendarCheck2, Plane, ClipboardList, HandCoins, UserPlus, Activity,
   Cake, FileClock, Building2, Plus, Upload, FileText, BadgeCheck, Wallet, CalendarClock,
   Briefcase, Package, Megaphone, Bell, Send, LogOut, CalendarDays, Fingerprint, Clock,
-  Eye, EyeOff, ChevronRight, CheckCircle2, ShieldCheck, AlertTriangle, Search,
+  Eye, EyeOff, ChevronRight, CheckCircle2, ShieldCheck, AlertTriangle, Search, Award, Sparkles,
 } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import type { Employee } from "@/lib/data/types";
@@ -18,7 +18,9 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { inr, fmtDate, tenure } from "@/lib/format";
 import { payslipFor } from "@/lib/payroll";
-import { classifyLoginTime, computeEmployeeLeaveSummary, evaluateMonthlyAttendancePolicy, GVK_POLICY } from "@/lib/policies";
+import { classifyLoginTime, computeEmployeeLeaveSummary, evaluateMonthlyAttendancePolicy, getEmployeeWeekOffPolicy, GVK_POLICY } from "@/lib/policies";
+import { RequestCompOffDialog } from "@/components/leave/RequestCompOffDialog";
+import { CompOffApprovalsCard } from "@/components/leave/CompOffApprovalsCard";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, BarChart, Bar,
   PieChart, Pie, Cell, Legend, AreaChart, Area,
@@ -137,6 +139,14 @@ function AdminDashboard() {
           scopedIds.has(l.employeeId)
       ),
     [data.leaves, scopedIds]
+  );
+
+  const pendingCompOffs = useMemo(
+    () =>
+      (data.compOffRequests || []).filter(
+        (c) => c.status === "Pending" && scopedIds.has(c.employeeId)
+      ),
+    [data.compOffRequests, scopedIds]
   );
 
   const pendingCorr = useMemo(
@@ -293,7 +303,7 @@ function AdminDashboard() {
   const adminFullName = adminEmp?.name || session?.name || (session?.role === "super_admin" ? "Super Admin" : "HR Admin");
   const adminFirstName = adminFullName.split(" ")[0];
   const isSuperAdmin = session?.role === "super_admin";
-  const totalPendingActions = pendingLeaves.length + pendingCorr.length + pendingDocsTotal;
+  const totalPendingActions = pendingLeaves.length + pendingCompOffs.length + pendingCorr.length + pendingDocsTotal;
 
   const quickActions = [
     {
@@ -306,12 +316,12 @@ function AdminDashboard() {
     {
       label: "Approvals",
       sub:
-        pendingLeaves.length + pendingCorr.length > 0
-          ? `${pendingLeaves.length + pendingCorr.length} waiting`
-          : "Leave & corr.",
+        pendingLeaves.length + pendingCompOffs.length + pendingCorr.length > 0
+          ? `${pendingLeaves.length + pendingCompOffs.length + pendingCorr.length} waiting`
+          : "Leave & comp-off",
       icon: BadgeCheck,
       tone: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
-      onClick: () => router.push("/leave?tab=approvals"),
+      onClick: () => router.push(pendingCompOffs.length > 0 && pendingLeaves.length === 0 ? "/leave?tab=compoff" : "/leave?tab=approvals"),
     },
     {
       label: "Verify Docs",
@@ -424,9 +434,9 @@ function AdminDashboard() {
         <KpiCard
           label="Pending HR Action"
           value={String(totalPendingActions)}
-          hint={`${pendingLeaves.length} leave · ${pendingCorr.length} corr · ${pendingDocsTotal} doc`}
+          hint={`${pendingLeaves.length} leave · ${pendingCompOffs.length} comp-off · ${pendingCorr.length} corr`}
           icon={<BadgeCheck className="h-4 w-4 text-amber-600" />}
-          onClick={() => router.push("/leave?tab=approvals")}
+          onClick={() => router.push(pendingCompOffs.length > 0 && pendingLeaves.length === 0 ? "/leave?tab=compoff" : "/leave?tab=approvals")}
         />
         <KpiCard
           label="Leave / Absent"
@@ -533,6 +543,9 @@ function AdminDashboard() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Dedicated Comp-Off Credits & Approvals Section (HR Admin & Super Admin) */}
+      <CompOffApprovalsCard scopedIds={scopedIds} maxItems={6} title="Comp-Offs & Approvals" />
 
       {/* Analytics Row 1 */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
@@ -1033,6 +1046,13 @@ function ManagerDashboard() {
       ),
     [data.leaves, teamIds]
   );
+  const pendingCompOffs = useMemo(
+    () =>
+      (data.compOffRequests || []).filter(
+        (c) => c.status === "Pending" && teamIds.has(c.employeeId)
+      ),
+    [data.compOffRequests, teamIds]
+  );
   const pendingCorr = useMemo(
     () =>
       data.corrections.filter(
@@ -1047,7 +1067,7 @@ function ManagerDashboard() {
       ),
     [data.attendance, teamIds]
   );
-  const totalPending = pendingLeaves.length + pendingCorr.length + pendingAttConfirm.length;
+  const totalPending = pendingLeaves.length + pendingCompOffs.length + pendingCorr.length + pendingAttConfirm.length;
 
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -1250,9 +1270,9 @@ function ManagerDashboard() {
         <KpiCard
           label="Pending Approvals"
           value={String(totalPending)}
-          hint={`${pendingLeaves.length} leave · ${pendingCorr.length + pendingAttConfirm.length} att.`}
+          hint={`${pendingLeaves.length} leave · ${pendingCompOffs.length} comp-off · ${pendingCorr.length + pendingAttConfirm.length} att.`}
           icon={<BadgeCheck className="h-4 w-4 text-amber-600" />}
-          onClick={() => router.push("/leave?tab=approvals")}
+          onClick={() => router.push(pendingCompOffs.length > 0 && pendingLeaves.length === 0 ? "/leave?tab=compoff" : "/leave?tab=approvals")}
         />
         <KpiCard
           label="Leave / Absent"
@@ -1418,6 +1438,9 @@ function ManagerDashboard() {
         </Card>
       </div>
 
+      {/* Dedicated Comp-Off Credits & Approvals Section (Manager Portal) */}
+      <CompOffApprovalsCard scopedIds={teamIds} maxItems={6} title="Team Comp-Offs & Approvals" />
+
       {/* Attendance Strength Trend + Upcoming Team Leaves & Announcements */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <ChartCard title="Team attendance strength" subtitle="Last 14 working days (% present)">
@@ -1533,6 +1556,7 @@ function EmployeeDashboard({ me }: { me: any }) {
   const { data, session, pendingDocumentsCount } = useStore();
   const router = useRouter();
   const [showPay, setShowPay] = useState(true);
+  const [compOffModalOpen, setCompOffModalOpen] = useState(false);
 
   const realTodayIso = useMemo(() => {
     try {
@@ -1621,6 +1645,9 @@ function EmployeeDashboard({ me }: { me: any }) {
   );
 
   const myLeaves = data.leaves.filter((l) => l.employeeId === me.id).slice(0, 4);
+  const myCompOffRequests = (data.compOffRequests || []).filter((r) => r.employeeId === me.id);
+  const pendingCompOffCount = myCompOffRequests.filter((r) => r.status === "Pending").length;
+  const weekOffPolicy = useMemo(() => getEmployeeWeekOffPolicy(me), [me]);
   const confirmPending = mine.filter((a) => a.confirmation === "Awaiting Employee");
   const latestRun = data.payrollRuns
     .filter((r) => r.status === "Payment Recorded")
@@ -1687,12 +1714,34 @@ function EmployeeDashboard({ me }: { me: any }) {
       onClick: () => router.push("/leave?open=apply"),
     },
     {
-      label: "Attendance",
-      sub: "Biometric logs",
-      icon: Fingerprint,
-      tone: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-      onClick: () => router.push("/attendance"),
+      label: "Request Comp-Off",
+      sub:
+        pendingCompOffCount > 0
+          ? `${leaveSummary.compOffEarned} earned · ${pendingCompOffCount} pending`
+          : `${leaveSummary.compOffEarned} earned · ${leaveSummary.compOffRemaining} avail`,
+      icon: Award,
+      tone: "bg-purple-500/10 text-purple-600 dark:text-purple-400",
+      onClick: () => setCompOffModalOpen(true),
     },
+    ...(weekOffPolicy.mode === "flexible"
+      ? [
+          {
+            label: "Apply Week Off",
+            sub: "Auto-approved choice",
+            icon: Sparkles,
+            tone: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+            onClick: () => router.push("/leave?open=weekoff"),
+          },
+        ]
+      : [
+          {
+            label: "Attendance",
+            sub: "Biometric logs",
+            icon: Fingerprint,
+            tone: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+            onClick: () => router.push("/attendance"),
+          },
+        ]),
     {
       label: "My Payslip",
       sub: "Salary & slips",
@@ -1738,6 +1787,16 @@ function EmployeeDashboard({ me }: { me: any }) {
                     {userShift.start} – {userShift.end}
                   </Badge>
                 )}
+                <Badge
+                  variant="outline"
+                  className={
+                    weekOffPolicy.mode === "flexible"
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                      : "bg-background/70 text-[10px] font-medium"
+                  }
+                >
+                  {weekOffPolicy.mode === "flexible" ? "Flexible Week Off (Auto-Approved)" : `${weekOffPolicy.defaultDay || "Sunday"} Paid Week Off`}
+                </Badge>
               </div>
             </div>
           </div>
@@ -1767,7 +1826,7 @@ function EmployeeDashboard({ me }: { me: any }) {
       </div>
 
       {/* Tactile Self-Service Quick Actions */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5 sm:gap-3">
         {quickActions.map((act) => {
           const Icon = act.icon;
           return (
@@ -1786,6 +1845,40 @@ function EmployeeDashboard({ me }: { me: any }) {
             </button>
           );
         })}
+      </div>
+
+      {/* Employee Summary KPI Cards */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+        <KpiCard
+          label="Attendance Rate"
+          value={`${attendanceRate}%`}
+          hint={`${counts.present}/${workingDays || 0} working days`}
+          icon={<CalendarCheck2 className="h-4 w-4 text-emerald-600" />}
+          onClick={() => router.push("/attendance")}
+        />
+        <KpiCard
+          label="Leaves Remaining"
+          value={`${leaveSummary.totalRemaining} Days`}
+          hint={`${leaveSummary.availableThisMonth}/1 available this month`}
+          icon={<Plane className="h-4 w-4 text-blue-600" />}
+          onClick={() => router.push("/leave")}
+        />
+        <KpiCard
+          label="Comp-Offs Earned"
+          value={`${leaveSummary.compOffEarned} ${leaveSummary.compOffEarned === 1 ? "Day" : "Days"}`}
+          hint={`${leaveSummary.compOffRemaining} available · ${leaveSummary.compOffUsed} used`}
+          icon={<Award className="h-4 w-4 text-purple-600" />}
+          onClick={() => router.push("/leave?tab=compoff")}
+        />
+        <KpiCard
+          label="Week Off Policy"
+          value={weekOffPolicy.mode === "flexible" ? "Employee Choice" : weekOffPolicy.defaultDay || "Sunday"}
+          hint={weekOffPolicy.mode === "flexible" ? "Auto-approved · Tap to apply" : "Default paid weekly off"}
+          icon={<Sparkles className="h-4 w-4 text-amber-600" />}
+          onClick={() =>
+            router.push(weekOffPolicy.mode === "flexible" ? "/leave?open=weekoff" : "/leave")
+          }
+        />
       </div>
 
       {/* Primary Row: Biometric Attendance Today + Monthly Summary */}
@@ -1983,17 +2076,39 @@ function EmployeeDashboard({ me }: { me: any }) {
                 <p className="truncate text-[11px] text-muted-foreground">Leaves Used</p>
               </div>
               <div className="rounded-xl border border-border/80 bg-background/70 px-3 py-2.5">
-                <p className="text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{leaveSummary.totalRemaining}</p>
-                <p className="truncate text-[11px] text-muted-foreground">Total Remaining</p>
+                <p className="text-xl font-bold tabular-nums text-purple-600 dark:text-purple-400">{leaveSummary.compOffEarned}</p>
+                <p className="truncate text-[11px] text-muted-foreground">
+                  Comp-Offs Earned ({leaveSummary.compOffRemaining} left)
+                </p>
               </div>
             </div>
-            <Button
-              size="sm"
-              className="mt-3.5 w-full rounded-xl text-xs font-semibold"
-              onClick={() => router.push("/leave?open=apply")}
-            >
-              Apply for Leave
-            </Button>
+            <div className="mt-3.5 grid grid-cols-2 gap-2">
+              <Button
+                size="sm"
+                className="rounded-xl text-xs font-semibold"
+                onClick={() => router.push("/leave?open=apply")}
+              >
+                Apply Leave
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="gap-1 rounded-xl border-purple-500/30 bg-purple-500/5 text-xs font-semibold text-purple-700 hover:bg-purple-500/10 dark:text-purple-300"
+                onClick={() => setCompOffModalOpen(true)}
+              >
+                <Award className="h-3.5 w-3.5" /> Request Comp-Off
+              </Button>
+            </div>
+            {weekOffPolicy.mode === "flexible" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2 w-full gap-1.5 rounded-xl border-emerald-500/30 bg-emerald-500/5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
+                onClick={() => router.push("/leave?open=weekoff")}
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Apply Week Off (Auto-Approved)
+              </Button>
+            )}
             <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground text-center">
               1 leave earned/month · No carry-forward · Apply ≥1 day in advance
             </p>
@@ -2286,6 +2401,62 @@ function EmployeeDashboard({ me }: { me: any }) {
           </CardContent>
         </Card>
       </div>
+
+      {/* Employee Comp-Off Credit History */}
+      <Card className="overflow-hidden rounded-2xl border-border shadow-sm">
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b border-border/70 bg-muted/20 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <Award className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+            <CardTitle className="text-sm font-semibold">My Comp-Off Requests</CardTitle>
+            <Badge variant="outline" className="text-[10px] font-semibold border-purple-500/30 bg-purple-500/10 text-purple-700 dark:text-purple-300">
+              {leaveSummary.compOffEarned} Earned · {leaveSummary.compOffRemaining} Avail
+            </Badge>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 px-2.5 text-[11px] border-purple-500/30 text-purple-700 dark:text-purple-300"
+              onClick={() => setCompOffModalOpen(true)}
+            >
+              <Plus className="h-3 w-3" /> Request Comp-Off
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-xs text-primary hover:text-primary"
+              onClick={() => router.push("/leave?tab=compoff")}
+            >
+              View All <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="p-3">
+          {myCompOffRequests.length === 0 ? (
+            <p className="py-4 text-center text-xs text-muted-foreground">
+              No Comp-Off requests submitted yet. Use &ldquo;Request Comp-Off&rdquo; when you work on a Sunday, Week Off, or Holiday.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {myCompOffRequests.slice(0, 3).map((co) => (
+                <div key={co.id} className="rounded-xl border border-border/70 bg-background/60 p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      {fmtDate(co.workedDate)} · +{co.days}d
+                    </span>
+                    <StatusBadge status={co.status} />
+                  </div>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {co.dayType} · {co.reason}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <RequestCompOffDialog open={compOffModalOpen} onOpenChange={setCompOffModalOpen} />
     </div>
   );
 }

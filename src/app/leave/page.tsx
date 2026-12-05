@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState, useCallback } from "react";
 import Link from "next/link";
 import { useStore } from "@/lib/data/store";
-import { GVK_POLICY, computeEmployeeLeaveSummary, validateLeavePolicyRequest } from "@/lib/policies";
+import { GVK_POLICY, computeEmployeeLeaveSummary, getEmployeeWeekOffPolicy, validateLeavePolicyRequest } from "@/lib/policies";
+import { RequestCompOffDialog } from "@/components/leave/RequestCompOffDialog";
+import { CompOffApprovalsCard } from "@/components/leave/CompOffApprovalsCard";
 import { PageHeader, KpiCard, StatusBadge, TabsShell, Field, Timeline, EmployeeAvatar } from "@/components/shared";
 import { DataTable, exportCsv, type Column } from "@/components/data-table";
 import { Person, Sel, useScope, useNames } from "@/components/form-bits";
@@ -21,17 +23,18 @@ import {
   CalendarDays, Download, Hourglass, Plus, CheckCircle2, Clock,
   Calendar, Check, X, Search, LayoutGrid, List, Building2, Shield,
   ArrowUpRight, FileText, AlertCircle, Sparkles, Plane, HeartPulse,
-  Coffee, Baby, FileQuestion, UserCheck, AlertTriangle, ShieldCheck, Trash2, XCircle, RefreshCw
+  Coffee, Baby, FileQuestion, UserCheck, AlertTriangle, ShieldCheck, Trash2, XCircle, RefreshCw, Award
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const LEAVE_TYPES: LeaveType[] = [
   "Emergency Leave",
+  "Week Off",
   "Comp-Off",
 ];
 
 export default function LeavePage() {
-  const { data, session, applyLeave, decideLeave, deleteLeave, refreshLeaves } = useStore();
+  const { data, session, applyLeave, decideLeave, deleteLeave, refreshLeaves, refreshCompOffs } = useStore();
   const { isAdmin, isManager, isEmployee, uid, inScope } = useScope();
   const nameOf = useNames();
 
@@ -42,15 +45,38 @@ export default function LeavePage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [refreshing, setRefreshing] = useState(false);
 
-  // Sync latest leaves from MongoDB Atlas on mount
+  // Sync latest leaves & comp-offs from MongoDB Atlas on mount
   useEffect(() => {
     refreshLeaves();
-  }, [refreshLeaves]);
+    refreshCompOffs();
+  }, [refreshLeaves, refreshCompOffs]);
 
   // Modals & Slide-out Sheet
   const [applyOpen, setApplyOpen] = useState(false);
+  const [applyDefaultType, setApplyDefaultType] = useState<LeaveType>("Emergency Leave");
+  const [compOffOpen, setCompOffOpen] = useState(false);
   const [detailItem, setDetailItem] = useState<LeaveRequest | null>(null);
   const [rejectItem, setRejectItem] = useState<LeaveRequest | null>(null);
+
+  // Support deep links like /leave?open=apply | compoff | weekoff or /leave?tab=compoff | approvals
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const tabParam = sp.get("tab");
+    const openParam = sp.get("open");
+    if (tabParam && ["approvals", "mine", "all", "compoff", "balances", "policies"].includes(tabParam)) {
+      setTab(tabParam);
+    }
+    if (openParam === "apply") {
+      setApplyDefaultType("Emergency Leave");
+      setApplyOpen(true);
+    } else if (openParam === "weekoff") {
+      setApplyDefaultType("Week Off");
+      setApplyOpen(true);
+    } else if (openParam === "compoff") {
+      setCompOffOpen(true);
+    }
+  }, []);
 
   // Scoped requests
   const scopedLeaves = useMemo(() => {
@@ -111,9 +137,26 @@ export default function LeavePage() {
     [data.employees, uid, session?.employeeId]
   );
 
+  const currentWeekOffPolicy = useMemo(() => getEmployeeWeekOffPolicy(currentEmp), [currentEmp]);
+
   const myLeaveSummary = useMemo(
     () => computeEmployeeLeaveSummary(uid, data.leaves, currentEmp?.joiningDate, myBalances, todayIso),
     [uid, data.leaves, currentEmp?.joiningDate, myBalances, todayIso]
+  );
+
+  const scopedEmployeeIds = useMemo(
+    () => new Set(data.employees.filter((e) => inScope(e.id)).map((e) => e.id)),
+    [data.employees, inScope]
+  );
+
+  const myCompOffRequests = useMemo(
+    () => (data.compOffRequests || []).filter((r) => r.employeeId === uid || (session?.employeeId && r.employeeId === session.employeeId)),
+    [data.compOffRequests, uid, session?.employeeId]
+  );
+
+  const scopedPendingCompOffs = useMemo(
+    () => (data.compOffRequests || []).filter((r) => r.status === "Pending" && scopedEmployeeIds.has(r.employeeId)),
+    [data.compOffRequests, scopedEmployeeIds]
   );
 
   // Staff currently on approved leave today
@@ -245,8 +288,8 @@ export default function LeavePage() {
                 disabled={refreshing}
                 onClick={async () => {
                   setRefreshing(true);
-                  await refreshLeaves();
-                  toast.success("Leave data synchronized with database");
+                  await Promise.all([refreshLeaves(), refreshCompOffs()]);
+                  toast.success("Leave & Comp-Off data synchronized with database");
                   setRefreshing(false);
                 }}
                 className="gap-1.5 text-xs shadow-sm"
@@ -279,9 +322,33 @@ export default function LeavePage() {
                 </Button>
               )}
               <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5 text-xs shadow-sm border-purple-500/30 bg-purple-500/5 text-purple-700 hover:bg-purple-500/10 dark:text-purple-300"
+                onClick={() => setCompOffOpen(true)}
+              >
+                <Award className="h-3.5 w-3.5" /> Request Comp-Off
+              </Button>
+              {currentWeekOffPolicy.mode === "flexible" && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 text-xs shadow-sm border-emerald-500/30 bg-emerald-500/5 text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300"
+                  onClick={() => {
+                    setApplyDefaultType("Week Off");
+                    setApplyOpen(true);
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5" /> Apply Week Off (Auto-Approved)
+                </Button>
+              )}
+              <Button
                 size="sm"
                 className="gap-1.5 text-xs shadow-sm bg-primary hover:bg-primary/90 text-primary-foreground"
-                onClick={() => setApplyOpen(true)}
+                onClick={() => {
+                  setApplyDefaultType("Emergency Leave");
+                  setApplyOpen(true);
+                }}
               >
                 <Plus className="h-3.5 w-3.5" /> Apply for Leave
               </Button>
@@ -290,7 +357,7 @@ export default function LeavePage() {
         />
 
         {/* Top KPI Cards Row */}
-        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
           <KpiCard
             label="Emergency Leave"
             value={`${myLeaveSummary.availableThisMonth} / 1 Month`}
@@ -312,20 +379,23 @@ export default function LeavePage() {
           <KpiCard
             label="Total Leaves Remaining"
             value={`${myLeaveSummary.totalRemaining} Days`}
-            hint={
-              myLeaveSummary.compOffRemaining > 0
-                ? `+ ${myLeaveSummary.compOffRemaining} Comp-Off · No carry-forward`
-                : "No carry-forward permitted"
-            }
+            hint="No carry-forward permitted"
             icon={<ShieldCheck className="h-4 w-4 text-emerald-600" />}
+          />
+          <KpiCard
+            label="Comp-Offs Earned"
+            value={`${myLeaveSummary.compOffEarned} ${myLeaveSummary.compOffEarned === 1 ? "Day" : "Days"}`}
+            hint={`${myLeaveSummary.compOffRemaining} available · ${myLeaveSummary.compOffUsed} used`}
+            icon={<Award className="h-4 w-4 text-purple-600" />}
+            onClick={() => setTab("compoff")}
           />
           {!isEmployee && (
             <KpiCard
               label="Awaiting My Approval"
-              value={String(approvals.length)}
-              hint={approvals.length > 0 ? "Requires review action" : "All caught up"}
+              value={String(approvals.length + scopedPendingCompOffs.length)}
+              hint={`${approvals.length} leave · ${scopedPendingCompOffs.length} comp-off`}
               icon={<Hourglass className="h-4 w-4 text-amber-600" />}
-              onClick={() => setTab("approvals")}
+              onClick={() => setTab(approvals.length > 0 ? "approvals" : "compoff")}
             />
           )}
           {!isEmployee && (
@@ -342,6 +412,7 @@ export default function LeavePage() {
         <TabsShell
           tabs={[
             { key: "approvals", label: `Approvals (${approvals.length})`, hidden: isEmployee },
+            { key: "compoff", label: `Comp-Offs (${isEmployee ? myCompOffRequests.length : scopedPendingCompOffs.length})` },
             { key: "mine", label: `My Leaves (${myLeaves.length})` },
             { key: "all", label: isManager ? `Team Requests (${filteredAll.length})` : `All Requests (${filteredAll.length})`, hidden: isEmployee },
             { key: "balances", label: "Leave Balances" },
@@ -476,6 +547,97 @@ export default function LeavePage() {
               ) : (
                 <DataTable columns={tableColumns} rows={approvals} rowKey={(r) => r.id} onRowClick={setDetailItem} />
               )}
+            </div>
+          )}
+
+          {/* TAB: COMP-OFFS & APPROVALS */}
+          {tab === "compoff" && (
+            <div className="space-y-4">
+              <div className="flex flex-col gap-3 rounded-2xl border border-purple-200/70 bg-purple-50/40 p-4 dark:border-purple-900/50 dark:bg-purple-950/20 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1">
+                  <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                    <Award className="h-4 w-4 text-purple-600 dark:text-purple-400" />
+                    Compensational Off (Comp-Off) Credits
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Request Comp-Off credits for working on Sundays, chosen Week Offs, or Public Holidays. Approved credits can be availed via Apply for Leave → Comp-Off.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  onClick={() => setCompOffOpen(true)}
+                  className="gap-1.5 text-xs bg-purple-600 hover:bg-purple-700 text-white shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Request Comp-Off
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <KpiCard
+                  label="My Comp-Offs Earned"
+                  value={`${myLeaveSummary.compOffEarned}d`}
+                  hint="Total approved credits"
+                  icon={<Award className="h-4 w-4 text-purple-600" />}
+                />
+                <KpiCard
+                  label="My Comp-Offs Available"
+                  value={`${myLeaveSummary.compOffRemaining}d`}
+                  hint={`${myLeaveSummary.compOffUsed}d used`}
+                  icon={<CheckCircle2 className="h-4 w-4 text-emerald-600" />}
+                />
+                <KpiCard
+                  label="Pending Requests"
+                  value={String(myCompOffRequests.filter((r) => r.status === "Pending").length)}
+                  hint="Awaiting review"
+                  icon={<Hourglass className="h-4 w-4 text-amber-500" />}
+                />
+              </div>
+
+              {!isEmployee && (
+                <CompOffApprovalsCard
+                  scopedIds={scopedEmployeeIds}
+                  maxItems={50}
+                  title={isManager ? "Team Comp-Off Requests & Approvals" : "Company Comp-Offs & Approvals"}
+                />
+              )}
+
+              <div className="space-y-3">
+                <h4 className="text-sm font-semibold text-foreground">My Comp-Off Credit Requests</h4>
+                {myCompOffRequests.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-border bg-card p-8 text-center">
+                    <Award className="mx-auto h-9 w-9 text-muted-foreground/60 mb-2" />
+                    <p className="text-sm font-semibold text-foreground">No Comp-Off Requests Yet</p>
+                    <p className="text-xs text-muted-foreground mt-1 mb-3">
+                      Worked on a Sunday, Holiday, or your Week Off day? Claim your compensatory off credit here.
+                    </p>
+                    <Button size="sm" variant="outline" onClick={() => setCompOffOpen(true)} className="gap-1.5 text-xs">
+                      <Plus className="h-3.5 w-3.5" /> Request Comp-Off
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                    {myCompOffRequests.map((co) => (
+                      <div key={co.id} className="rounded-2xl border border-border bg-card p-4 shadow-sm space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-bold text-foreground">Worked: {fmtDate(co.workedDate)}</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {co.dayType} · +{co.days} Day{co.days === 1 ? "" : "s"}
+                            </p>
+                          </div>
+                          <StatusBadge status={co.status} />
+                        </div>
+                        <p className="rounded-xl bg-muted/40 p-2.5 text-xs text-muted-foreground">{co.reason}</p>
+                        {co.decisionNote && (
+                          <p className="text-[11px] text-muted-foreground italic">
+                            Note: &ldquo;{co.decisionNote}&rdquo; {co.reviewedBy ? `· ${co.reviewedBy}` : ""}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -821,18 +983,31 @@ export default function LeavePage() {
           )}
         </TabsShell>
 
-        {/* DIALOG: Apply for Leave */}
+        {/* DIALOG: Apply for Leave / Week Off */}
         <ApplyLeaveDialog
           open={applyOpen}
+          defaultType={applyDefaultType}
           balances={myBalances}
           onOpenChange={setApplyOpen}
-          onSubmit={(leaveData) => {
-            applyLeave(leaveData);
+          onSubmit={async (leaveData) => {
+            const res = await applyLeave(leaveData);
+            if (!res.ok) {
+              toast.error(res.error || "Could not submit application");
+              return false;
+            }
             setApplyOpen(false);
             setTab("mine");
-            toast.success("Leave application submitted successfully for review");
+            toast.success(
+              res.autoApproved
+                ? "Week Off auto-approved per employee-choice policy!"
+                : "Leave application submitted successfully for review"
+            );
+            return true;
           }}
         />
+
+        {/* DIALOG: Request Comp-Off Credit */}
+        <RequestCompOffDialog open={compOffOpen} onOpenChange={setCompOffOpen} />
 
         {/* SLIDE-OUT SHEET: Leave Details & Audit Timeline */}
         <Sheet open={!!detailItem} onOpenChange={(v) => !v && setDetailItem(null)}>
@@ -1361,14 +1536,16 @@ function LeaveDetailSheetContent({
  * ========================================================================================= */
 function ApplyLeaveDialog({
   open,
+  defaultType = "Emergency Leave",
   balances,
   onOpenChange,
   onSubmit,
 }: {
   open: boolean;
+  defaultType?: LeaveType;
   balances: Record<string, number>;
   onOpenChange: (v: boolean) => void;
-  onSubmit: (l: Omit<LeaveRequest, "id" | "timeline" | "status">) => void;
+  onSubmit: (l: Omit<LeaveRequest, "id" | "timeline" | "status">) => Promise<boolean> | void;
 }) {
   const { data } = useStore();
   const { uid, isEmployee, inScope } = useScope();
@@ -1386,7 +1563,7 @@ function ApplyLeaveDialog({
   }, []);
 
   const [applicant, setApplicant] = useState(uid);
-  const [type, setType] = useState<string>("Emergency Leave");
+  const [type, setType] = useState<string>(defaultType);
   const [start, setStart] = useState(defaultTomorrow);
   const [end, setEnd] = useState(defaultTomorrow);
   const [isHalfDay, setIsHalfDay] = useState(false);
@@ -1396,8 +1573,24 @@ function ApplyLeaveDialog({
   const [handover, setHandover] = useState("");
   const [emergencyPhone, setEmergencyPhone] = useState("");
   const [docNote, setDocNote] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setType(defaultType);
+      setApplicant(uid);
+      if (defaultType === "Week Off") {
+        setCategory("Employee Choice Week Off");
+        setReason("Preferred weekly off day");
+      } else {
+        setCategory("Personal / Family");
+        setReason("");
+      }
+    }
+  }, [open, defaultType, uid]);
 
   const applicantEmp = data.employees.find((e) => e.id === applicant);
+  const applicantWeekOffPolicy = useMemo(() => getEmployeeWeekOffPolicy(applicantEmp), [applicantEmp]);
   const effectiveBalances = data.leaveBalances[applicant] ?? balances;
   const applicantSummary = useMemo(
     () => computeEmployeeLeaveSummary(applicant, data.leaves, applicantEmp?.joiningDate, effectiveBalances),
@@ -1418,12 +1611,14 @@ function ApplyLeaveDialog({
         joiningDate: applicantEmp?.joiningDate,
         existingLeaves: data.leaves,
         employeeId: applicant,
+        weekOffMode: applicantWeekOffPolicy.mode,
       }),
-    [start, days, type, category, applicantEmp?.joiningDate, data.leaves, applicant]
+    [start, days, type, category, applicantEmp?.joiningDate, data.leaves, applicant, applicantWeekOffPolicy.mode]
   );
 
   const policyBlocked = Boolean(policyCheck.blockingError) && isEmployee;
-  const valid = days > 0 && reason.trim().length >= 4 && !isOver && !policyBlocked;
+  const minReasonLen = type === "Week Off" ? 2 : 4;
+  const valid = days > 0 && reason.trim().length >= minReasonLen && !isOver && !policyBlocked && !submitting;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1465,11 +1660,25 @@ function ApplyLeaveDialog({
               label="Leave Type"
               hint={
                 type === "Comp-Off"
-                  ? `Comp-Off remaining: ${applicantSummary.compOffRemaining} Day(s)`
+                  ? `Comp-Off remaining: ${applicantSummary.compOffRemaining} Day(s) (${applicantSummary.compOffEarned} earned)`
+                  : type === "Week Off"
+                  ? applicantWeekOffPolicy.mode === "flexible"
+                    ? "Auto-Approved immediately under Telecaller / Flexible Week Off choice policy."
+                    : `Default paid week off is ${applicantWeekOffPolicy.defaultDay || "Sunday"}. Alternate Week Off requires review.`
                   : `Emergency Leave: ${applicantSummary.availableThisMonth}/1 this month · ${applicantSummary.totalRemaining} remaining (${applicantSummary.leavesEarned} earned, ${applicantSummary.leavesUsed} used)`
               }
             >
-              <Sel value={type} onChange={setType} options={LEAVE_TYPES} />
+              <Sel
+                value={type}
+                onChange={(v) => {
+                  setType(v);
+                  if (v === "Week Off") {
+                    setCategory("Employee Choice Week Off");
+                    if (!reason.trim()) setReason("Preferred weekly off day");
+                  }
+                }}
+                options={LEAVE_TYPES}
+              />
             </Field>
           </div>
 
@@ -1517,6 +1726,7 @@ function ApplyLeaveDialog({
               onChange={setCategory}
               options={[
                 "Personal / Family",
+                "Employee Choice Week Off",
                 "Accident / Medical Emergency",
                 "Bereavement / Demise",
                 "Medical Emergency",
@@ -1593,30 +1803,39 @@ function ApplyLeaveDialog({
         </div>
 
         <DialogFooter className="gap-2 pt-2 border-t border-border">
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} className="text-xs">
+          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={submitting} className="text-xs">
             Cancel
           </Button>
           <Button
             size="sm"
             disabled={!valid}
-            onClick={() =>
-              onSubmit({
-                employeeId: applicant,
-                type: type as LeaveType,
-                startDate: start,
-                endDate: isHalfDay ? start : end,
-                days,
-                halfDay: isHalfDay ? halfSession : undefined,
-                reason: `${category}: ${reason}`,
-                reasonCategory: category,
-                handoverEmployeeId: handover || undefined,
-                emergencyContact: emergencyPhone || undefined,
-                documentNote: docNote || undefined,
-              })
-            }
+            onClick={async () => {
+              setSubmitting(true);
+              try {
+                await onSubmit({
+                  employeeId: applicant,
+                  type: type as LeaveType,
+                  startDate: start,
+                  endDate: isHalfDay ? start : end,
+                  days,
+                  halfDay: isHalfDay ? halfSession : undefined,
+                  reason: `${category}: ${reason}`,
+                  reasonCategory: category,
+                  handoverEmployeeId: handover || undefined,
+                  emergencyContact: emergencyPhone || undefined,
+                  documentNote: docNote || undefined,
+                });
+              } finally {
+                setSubmitting(false);
+              }
+            }}
             className="text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
           >
-            Submit Application ({days} {days === 1 ? "Day" : "Days"})
+            {submitting
+              ? "Submitting..."
+              : type === "Week Off" && applicantWeekOffPolicy.mode === "flexible"
+              ? `Apply & Auto-Approve (${days} ${days === 1 ? "Day" : "Days"})`
+              : `Submit Application (${days} ${days === 1 ? "Day" : "Days"})`}
           </Button>
         </DialogFooter>
       </DialogContent>

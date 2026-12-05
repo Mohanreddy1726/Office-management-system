@@ -17,6 +17,7 @@ import { Stat, Person, useScope, Sel } from "@/components/form-bits";
 import { fmtDate, inr, tenure, attColor } from "@/lib/format";
 import { payslipFor } from "@/lib/payroll";
 import { DEPARTMENTS } from "@/lib/data/seed";
+import { getEmployeeWeekOffPolicy } from "@/lib/policies";
 import { BRANCHES } from "@/lib/data/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -559,7 +560,10 @@ export default function EmployeeDetailPage() {
               try {
                 const res = await fetch("/api/employees", {
                   method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
+                  headers: {
+                    "Content-Type": "application/json",
+                    ...(session ? { "x-user-role": session.role, "x-user-id": session.userId } : {}),
+                  },
                   body: JSON.stringify({ employeeId: e.id, patch }),
                 });
                 const resData = await res.json().catch(() => null);
@@ -656,6 +660,8 @@ function EditDialog({
   const [phone, setPhone] = useState(e.phone);
   const [status, setStatus] = useState<string>(e.status);
   const [managerId, setManagerId] = useState<string>(e.managerId || "");
+  const [weekOffType, setWeekOffType] = useState<"auto" | "fixed" | "flexible">(e.weekOffType || "auto");
+  const [weekOffDay, setWeekOffDay] = useState<string>(e.weekOffDay || "Sunday");
 
   const [qualification, setQualification] = useState(e.qualification || "");
   const [institution, setInstitution] = useState(e.institution || "");
@@ -757,6 +763,27 @@ function EditDialog({
             </Field>
             <Field label="Department">
               <Sel value={department} onChange={setDepartment} options={DEPARTMENTS} />
+            </Field>
+            <Field label="Paid Week Off Policy">
+              <div className="space-y-1.5">
+                <Sel
+                  value={weekOffType}
+                  onChange={(v) => setWeekOffType(v as "auto" | "fixed" | "flexible")}
+                  options={[
+                    { value: "auto", label: getEmployeeWeekOffPolicy({ department, designation }).mode === "flexible" ? "Auto: Flexible (Telecaller)" : "Auto: Sunday Paid Off" },
+                    { value: "fixed", label: "Fixed Weekday Off" },
+                    { value: "flexible", label: "Flexible Employee Choice (Auto-Approved)" },
+                  ]}
+                />
+                {(weekOffType === "fixed" ||
+                  (weekOffType === "auto" && getEmployeeWeekOffPolicy({ department, designation }).mode === "fixed")) && (
+                  <Sel
+                    value={weekOffDay}
+                    onChange={setWeekOffDay}
+                    options={["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]}
+                  />
+                )}
+              </div>
             </Field>
             <Field label="Branch">
               <Sel value={branch} onChange={setBranch} placeholder="Select branch" options={BRANCHES} />
@@ -872,6 +899,19 @@ function EditDialog({
                   phone,
                   team: department,
                   managerId: managerId || null,
+                  weekOffType: getEmployeeWeekOffPolicy({
+                    department,
+                    designation,
+                    weekOffType: weekOffType === "auto" ? undefined : weekOffType,
+                    weekOffDay,
+                  }).mode,
+                  weekOffDay:
+                    getEmployeeWeekOffPolicy({
+                      department,
+                      designation,
+                      weekOffType: weekOffType === "auto" ? undefined : weekOffType,
+                      weekOffDay,
+                    }).defaultDay || "",
                   status: status as EmploymentStatus,
                   qualification: qualification.trim(),
                   institution: institution.trim(),

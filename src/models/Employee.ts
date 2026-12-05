@@ -88,6 +88,10 @@ export interface IEmployee extends Document {
     bankLast4?: string;
   };
 
+  // Paid Week Off Policy ("fixed" Sunday default for Digital/BDE, "flexible" choice auto-approved for Telecallers)
+  weekOffType?: "fixed" | "flexible";
+  weekOffDay?: string;
+
   // Work Shift
   shift?: {
     shiftName: string;
@@ -210,6 +214,9 @@ const EmployeeSchema = new Schema<IEmployee>(
       aadhaarNumber: { type: String },
       bankLast4: { type: String },
     },
+
+    weekOffType: { type: String, enum: ["fixed", "flexible"] },
+    weekOffDay: { type: String },
 
     shift: {
       shiftName: { type: String, default: "General Shift" },

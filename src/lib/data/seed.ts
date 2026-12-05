@@ -475,6 +475,8 @@ export function seedState(): AppState {
     attendance: [],
     corrections: [],
     leaves: [],
+    compOffRequests: [],
+    compOffBalances: {},
     leavePolicies: LEAVE_POLICIES,
     leaveBalances: {},
     shifts: SHIFTS,

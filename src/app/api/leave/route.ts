@@ -3,27 +3,67 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
 import { LeaveRequest, LeaveBalance } from "@/models/Leave";
 import { Employee } from "@/models/Employee";
+import { Attendance } from "@/models/Attendance";
+import { Notification } from "@/models/Notification";
 import { AuditLog } from "@/models/AuditLog";
-import { getCurrentUser } from "@/lib/auth";
+import { resolveRequestActor } from "@/lib/auth";
 import { getMockStore } from "@/lib/mock-db";
-import { validateLeavePolicyRequest } from "@/lib/policies";
+import { getEmployeeWeekOffPolicy, validateLeavePolicyRequest } from "@/lib/policies";
 
 export const dynamic = "force-dynamic";
 
+async function syncWeekOffAttendanceDays(
+  emp: { employeeId: string; name?: string; department?: string; branch?: string },
+  startDate: string,
+  endDate: string
+) {
+  try {
+    const start = new Date(startDate + "T00:00:00Z");
+    const end = new Date((endDate || startDate) + "T00:00:00Z");
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) return;
+
+    for (let i = 0; i < 31 && start <= end; i++) {
+      const dStr = start.toISOString().slice(0, 10);
+      const existing = await Attendance.findOne({ employeeId: emp.employeeId, date: dStr });
+      if (!existing || !existing.checkIn) {
+        await Attendance.findOneAndUpdate(
+          { employeeId: emp.employeeId, date: dStr },
+          {
+            $set: {
+              employeeId: emp.employeeId,
+              employeeName: emp.name || "Employee",
+              department: emp.department || "Operations",
+              branch: emp.branch || "Headquarters",
+              date: dStr,
+              status: "Week Off",
+              totalHours: 0,
+              source: "Manual",
+              confirmation: "Confirmed",
+              deviceUsed: "Employee Week Off Choice",
+            },
+          },
+          { upsert: true }
+        );
+      }
+      start.setUTCDate(start.getUTCDate() + 1);
+    }
+  } catch (err) {
+    console.warn("[WeekOff Attendance Sync Warning]", err);
+  }
+}
+
 export async function GET(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    const roleHeader = req.headers.get("x-user-role");
-    const role = session?.role || (roleHeader === "super_admin" || roleHeader === "hr_admin" ? roleHeader : null);
-    const isEmployee = session?.role === "employee" && session?.employeeId;
-    const currentEmpId = session?.employeeId || session?.userId;
+    const actor = await resolveRequestActor(req);
+    const isEmployee = actor?.role === "employee" && Boolean(actor?.employeeId);
+    const currentEmpId = actor?.employeeId || actor?.userId;
 
     const conn = await connectToDatabase();
     if (conn) {
       const query: any = {};
       // Regular employees only see their own requests if explicitly authenticated as employee
-      if (isEmployee) {
-        query.employeeId = session.employeeId;
+      if (isEmployee && currentEmpId) {
+        query.employeeId = currentEmpId;
       }
       // Super Admin, HR Admin, Managers, and general reads see all requests
       const rawRequests = await LeaveRequest.find(query).sort({ createdAt: -1 }).lean();
@@ -93,15 +133,26 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      return NextResponse.json({ success: true, requests, balance });
+      const balQuery = isEmployee && currentEmpId ? { employeeId: currentEmpId } : {};
+      const allBalances = await LeaveBalance.find(balQuery).lean();
+      const compOffBalances: Record<string, { total: number; used: number; remaining: number }> = {};
+      for (const b of allBalances as any[]) {
+        compOffBalances[b.employeeId] = {
+          total: b.compOff?.total ?? 0,
+          used: b.compOff?.used ?? 0,
+          remaining: b.compOff?.remaining ?? 0,
+        };
+      }
+
+      return NextResponse.json({ success: true, requests, balance, compOffBalances });
     } else {
       const store = getMockStore();
       let reqs = store.leaves;
-      if (isEmployee) {
-        reqs = reqs.filter((r) => r.employeeId === session.employeeId);
+      if (isEmployee && currentEmpId) {
+        reqs = reqs.filter((r) => r.employeeId === currentEmpId);
       }
       const bal = store.leaveBalances[currentEmpId || "OF-1001"] || store.leaveBalances["OF-1001"];
-      return NextResponse.json({ success: true, requests: reqs, balance: bal });
+      return NextResponse.json({ success: true, requests: reqs, balance: bal, compOffBalances: {} });
     }
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -110,13 +161,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    const roleHeader = req.headers.get("x-user-role");
-    const role = session?.role || (roleHeader === "super_admin" || roleHeader === "hr_admin" ? roleHeader : null);
-
-    if (!session && !role) {
+    const actor = await resolveRequestActor(req);
+    if (!actor) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    const role = actor.role;
 
     const body = await req.json();
 
@@ -128,20 +177,21 @@ export async function POST(req: NextRequest) {
     if (!body.startDate) {
       return NextResponse.json({ error: "startDate is required" }, { status: 400 });
     }
-    const applicantId = body.employeeId || session?.employeeId || session?.userId || "OF-1001";
+    const applicantId = body.employeeId || actor.employeeId || actor.userId || "OF-1001";
     const leaveType = body.type || body.leaveType || "Emergency Leave";
     const startDate = body.startDate;
     const endDate = body.endDate || startDate;
     const days = body.days !== undefined ? Number(body.days) : body.isHalfDay ? 0.5 : 1;
     const isHalfDay = !!body.isHalfDay || !!body.halfDay;
-    const reason = body.reason || "Personal Leave";
+    const reason = body.reason || (leaveType === "Week Off" ? "Preferred employee weekly off" : "Personal Leave");
 
     const conn = await connectToDatabase();
     if (conn) {
       const emp = await Employee.findOne({ employeeId: applicantId });
-      const empName = emp?.name || session?.name || "Employee";
+      const empName = emp?.name || actor.name || "Employee";
       const empDept = emp?.department || "Operations";
       const empBranch = emp?.branch || "Headquarters";
+      const weekOffPolicy = getEmployeeWeekOffPolicy(emp || undefined);
 
       const targetMonth = startDate.slice(0, 7);
       const existingMonthLeaves = await LeaveRequest.find({
@@ -167,6 +217,7 @@ export async function POST(req: NextRequest) {
           timeline: [],
         })),
         employeeId: applicantId,
+        weekOffMode: weekOffPolicy.mode,
       });
 
       const isAdminOverride = role === "super_admin" || role === "hr_admin";
@@ -174,10 +225,30 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: policyCheck.blockingError }, { status: 400 });
       }
 
-      const policyNote =
-        policyCheck.warnings.length > 0
-          ? `Policy note: ${policyCheck.warnings.join(" ")}`
-          : "Application submitted for review";
+      const isAutoApprovedWeekOff = leaveType === "Week Off" && weekOffPolicy.mode === "flexible";
+      const policyNote = isAutoApprovedWeekOff
+        ? "Auto-approved per Telecaller employee-choice Week Off policy"
+        : policyCheck.warnings.length > 0
+        ? `Policy note: ${policyCheck.warnings.join(" ")}`
+        : "Application submitted for review";
+
+      const now = new Date();
+      const timelineEntries: any[] = [
+        {
+          stage: "Submitted",
+          actor: empName,
+          at: now,
+          note: isAutoApprovedWeekOff ? "Requested preferred Week Off day" : policyNote,
+        },
+      ];
+      if (isAutoApprovedWeekOff) {
+        timelineEntries.push({
+          stage: "Approved",
+          actor: "Auto-Approved (System Policy)",
+          at: now,
+          note: "Auto-approved — Telecaller employee-choice Week Off",
+        });
+      }
 
       const leave = await LeaveRequest.create({
         employeeId: applicantId,
@@ -197,25 +268,43 @@ export async function POST(req: NextRequest) {
         handoverEmployeeId: body.handoverEmployeeId,
         emergencyContact: body.emergencyContact,
         documentNote: body.documentNote,
-        status: "Submitted",
-        timeline: [
-          {
-            stage: "Submitted",
-            actor: empName,
-            at: new Date(),
-            note: policyNote,
-          },
-        ],
+        status: isAutoApprovedWeekOff ? "Approved" : "Submitted",
+        decisionNote: isAutoApprovedWeekOff ? "Auto-approved (Employee Week Off Choice)" : undefined,
+        reviewedBy: isAutoApprovedWeekOff ? "Auto-Approved (Week Off Choice)" : undefined,
+        reviewedAt: isAutoApprovedWeekOff ? now : undefined,
+        timeline: timelineEntries,
       });
+
+      if (isAutoApprovedWeekOff) {
+        await syncWeekOffAttendanceDays(
+          { employeeId: applicantId, name: empName, department: empDept, branch: empBranch },
+          startDate,
+          endDate
+        );
+        await Notification.create({
+          id: `NT-WO-${Date.now()}`,
+          title: `Week Off Auto-Approved: ${empName}`,
+          message: `${empName} (${empDept}) opted for Week Off on ${startDate}${endDate !== startDate ? ` to ${endDate}` : ""}. Auto-approved per policy.`,
+          description: `${empName} chose Week Off on ${startDate}`,
+          category: "Approvals",
+          type: "info",
+          priority: "Normal",
+          targetRole: "manager",
+          targetEmployeeId: applicantId,
+          link: "/leave",
+          read: false,
+          timestamp: now.toISOString().slice(0, 16).replace("T", " "),
+        }).catch(() => {});
+      }
 
       // Audit Log
       try {
         await AuditLog.create({
           auditId: `AU-${Date.now()}`,
-          user: session?.name || empName,
-          userId: session?.userId || applicantId,
-          role: session?.role || "employee",
-          action: "Submitted Leave Application",
+          user: actor.name || empName,
+          userId: actor.userId || applicantId,
+          role: actor.role || "employee",
+          action: isAutoApprovedWeekOff ? "Auto-Approved Telecaller Week Off" : "Submitted Leave Application",
           module: "Leave",
           record: `${empName} (${applicantId}) - ${leaveType} (${days}d)`,
           outcome: "Success",
@@ -227,6 +316,7 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({
         success: true,
+        autoApproved: isAutoApprovedWeekOff,
         leave: {
           id: leave._id.toString(),
           _id: leave._id.toString(),
@@ -245,6 +335,8 @@ export async function POST(req: NextRequest) {
           emergencyContact: leave.emergencyContact,
           documentNote: leave.documentNote,
           status: leave.status,
+          decisionNote: leave.decisionNote,
+          reviewedBy: leave.reviewedBy,
           timeline: leave.timeline,
           createdAt: leave.createdAt,
         },
@@ -255,7 +347,7 @@ export async function POST(req: NextRequest) {
         _id: `LV-${Date.now()}`,
         id: `LV-${Date.now()}`,
         employeeId: applicantId,
-        employeeName: session?.name || "Employee",
+        employeeName: actor.name || "Employee",
         department: "Operations",
         branch: "Headquarters",
         type: leaveType,
@@ -267,8 +359,8 @@ export async function POST(req: NextRequest) {
         isHalfDay,
         halfDay: body.halfDay,
         reason,
-        status: "Submitted",
-        timeline: [{ stage: "Submitted", actor: session?.name || applicantId, at: new Date() }],
+        status: leaveType === "Week Off" ? "Approved" : "Submitted",
+        timeline: [{ stage: leaveType === "Week Off" ? "Approved" : "Submitted", actor: actor.name || applicantId, at: new Date() }],
       };
       store.leaves.unshift(newLeave);
       return NextResponse.json({ success: true, leave: newLeave });
@@ -280,11 +372,8 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    const roleHeader = req.headers.get("x-user-role");
-    const role = session?.role || (roleHeader === "super_admin" || roleHeader === "hr_admin" ? roleHeader : null);
-
-    if (!session && !role) {
+    const actor = await resolveRequestActor(req);
+    if (!actor) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -302,7 +391,7 @@ export async function PATCH(req: NextRequest) {
       note ||
       decisionNote ||
       (finalDecision === "Approved"
-        ? session?.role === "manager"
+        ? actor.role === "manager"
           ? "Approved by Manager"
           : "Approved by HR Admin"
         : "");
@@ -330,34 +419,48 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: "Leave request not found" }, { status: 404 });
       }
 
+      const prevStatus = leave.status;
       leave.status = finalDecision;
       leave.decisionNote = noteText;
-      leave.reviewedBy = session?.name || "Admin";
+      leave.reviewedBy = actor.name || "Admin";
       leave.reviewedAt = new Date();
       leave.timeline.push({
         stage: finalDecision,
-        actor: session?.name || "Admin",
+        actor: actor.name || "Admin",
         at: new Date(),
         note: noteText,
       });
       await leave.save();
 
-      // If approved, update LeaveBalance
-      if (finalDecision === "Approved") {
-        try {
-          const bal = await LeaveBalance.findOne({ employeeId: leave.employeeId });
-          if (bal) {
-            const key =
-              leave.leaveType === "Comp-Off" ? "compOff" : "casualLeave";
+      // If approved (transitioning from non-approved), update LeaveBalance & sync Week Off attendance
+      if (finalDecision === "Approved" && prevStatus !== "Approved") {
+        if (leave.leaveType === "Week Off") {
+          await syncWeekOffAttendanceDays(
+            {
+              employeeId: leave.employeeId,
+              name: leave.employeeName,
+              department: leave.department,
+              branch: leave.branch,
+            },
+            leave.startDate,
+            leave.endDate
+          );
+        } else {
+          try {
+            let bal = await LeaveBalance.findOne({ employeeId: leave.employeeId });
+            if (!bal) {
+              bal = await LeaveBalance.create({ employeeId: leave.employeeId });
+            }
+            const key = leave.leaveType === "Comp-Off" ? "compOff" : "casualLeave";
             if (bal[key]) {
               const defaultTotal = key === "compOff" ? 0 : 10;
               bal[key].used = (bal[key].used || 0) + (leave.daysCount || leave.days || 1);
               bal[key].remaining = Math.max(0, (bal[key].total ?? defaultTotal) - bal[key].used);
               await bal.save();
             }
+          } catch (balErr) {
+            console.warn("[LeaveBalance Update Warning]", balErr);
           }
-        } catch (balErr) {
-          console.warn("[LeaveBalance Update Warning]", balErr);
         }
       }
 
@@ -365,9 +468,9 @@ export async function PATCH(req: NextRequest) {
       try {
         await AuditLog.create({
           auditId: `AU-${Date.now()}`,
-          user: session?.name || "Admin",
-          userId: session?.userId || "ADM-001",
-          role: session?.role || "super_admin",
+          user: actor.name || "Admin",
+          userId: actor.userId || "ADM-001",
+          role: actor.role || "super_admin",
           action: `Leave Application ${finalDecision}`,
           module: "Leave",
           record: `${leave.employeeName} (${leave.employeeId}) - ${leave.leaveType}`,
@@ -395,11 +498,8 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    const roleHeader = req.headers.get("x-user-role");
-    const role = session?.role || (roleHeader === "super_admin" || roleHeader === "hr_admin" ? roleHeader : null);
-
-    if (!session && !role) {
+    const actor = await resolveRequestActor(req);
+    if (!actor) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -426,9 +526,9 @@ export async function DELETE(req: NextRequest) {
         try {
           await AuditLog.create({
             auditId: `AU-${Date.now()}`,
-            user: session?.name || "Admin",
-            userId: session?.userId || "ADM-001",
-            role: session?.role || "super_admin",
+            user: actor.name || "Admin",
+            userId: actor.userId || "ADM-001",
+            role: actor.role || "super_admin",
             action: "Deleted Leave Application",
             module: "Leave",
             record: `${deletedDoc.employeeName} (${deletedDoc.employeeId}) - ${deletedDoc.leaveType}`,
