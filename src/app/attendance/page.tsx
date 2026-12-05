@@ -93,7 +93,16 @@ export default function AttendancePage() {
   const loadAttendance = useCallback(async () => {
     try {
       setLoadingAttendance(true);
-      const res = await fetch("/api/attendance?all=true", { cache: "no-store" });
+      const res = await fetch("/api/attendance?all=true", {
+        cache: "no-store",
+        headers: session
+          ? {
+              "x-user-role": session.role,
+              "x-user-id": session.userId,
+              ...(session.employeeId ? { "x-employee-id": session.employeeId } : {}),
+            }
+          : undefined,
+      });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.records)) {
@@ -105,7 +114,7 @@ export default function AttendancePage() {
     } finally {
       setLoadingAttendance(false);
     }
-  }, [setAttendanceRecords]);
+  }, [session, setAttendanceRecords]);
 
   useEffect(() => {
     loadAttendance();
@@ -117,7 +126,10 @@ export default function AttendancePage() {
       toast.loading("Connecting to eSSL K30 Pro at 192.168.29.201...", { id: "bio-sync" });
       const res = await fetch("/api/attendance", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(session ? { "x-user-role": session.role, "x-user-id": session.userId } : {}),
+        },
         body: JSON.stringify({ action: "sync_biometric" }),
       });
       const json = await res.json();
@@ -1225,7 +1237,7 @@ function AttendanceRecordCard({
   onDispute: () => void;
   onRequestCorrection: () => void;
 }) {
-  const { data } = useStore();
+  const { data, session } = useStore();
   const emp = data.employees.find((e) => e.id === record.employeeId);
   const shift =
     data.shifts.find((s) => s.id === record.shiftId) ||
@@ -1813,7 +1825,7 @@ function ConfirmationCard({
   onDispute: () => void;
   onRequestCorrection: () => void;
 }) {
-  const { data } = useStore();
+  const { data, session } = useStore();
   const emp = data.employees.find((e) => e.id === record.employeeId);
   const shift =
     data.shifts.find((s) => s.id === record.shiftId) ||
@@ -1922,7 +1934,7 @@ function CorrectionCard({
   onApprove: (note?: string) => void;
   onReject: (note?: string) => void;
 }) {
-  const { data } = useStore();
+  const { data, session } = useStore();
   const emp = data.employees.find((e) => e.id === correction.employeeId);
   const canAct =
     (isManager && correction.status === "Awaiting Manager") ||
@@ -2198,7 +2210,7 @@ function CorrectionDialog({
   onOpenChange: (v: boolean) => void;
   onSubmit: (c: Omit<AttendanceCorrection, "id" | "submittedAt" | "status">) => void;
 }) {
-  const { data } = useStore();
+  const { data, session } = useStore();
   const { isEmployee, uid, inScope } = useScope();
 
   const genShift =
@@ -2377,7 +2389,7 @@ function ManualBiometricDialog({
   onOpenChange: (v: boolean) => void;
   onSaved: (savedDate: string, records?: AttendanceRecord[]) => void;
 }) {
-  const { data } = useStore();
+  const { data, session } = useStore();
   const { inScope, uid } = useScope();
 
   const eligibleEmployees = useMemo(
@@ -2453,7 +2465,10 @@ function ManualBiometricDialog({
     try {
       const res = await fetch("/api/attendance", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(session ? { "x-user-role": session.role, "x-user-id": session.userId } : {}),
+        },
         body: JSON.stringify({
           action: "manual_biometric",
           employeeId: empId,

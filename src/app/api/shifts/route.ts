@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { ShiftModel } from "@/models/Shift";
 import { AuditLog } from "@/models/AuditLog";
-import { getCurrentUser } from "@/lib/auth";
+import { resolveRequestActor } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -75,10 +75,10 @@ async function ensureDefaultShifts() {
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    if (!session) {
+    const actor = await resolveRequestActor(req);
+    if (!actor) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -105,12 +105,12 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    if (!session) {
+    const actor = await resolveRequestActor(req);
+    if (!actor) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    if (session.role !== "super_admin" && session.role !== "hr_admin") {
+    if (actor.role !== "super_admin" && actor.role !== "hr_admin") {
       return NextResponse.json(
         { error: "Only Super Admin or HR Admin can modify shifts." },
         { status: 403 }
@@ -136,8 +136,8 @@ export async function POST(req: NextRequest) {
       }
       await ShiftModel.deleteOne({ shiftId });
       await AuditLog.create({
-        user: session.email || session.userId,
-        role: session.role,
+        user: actor.email || actor.userId,
+        role: actor.role,
         action: "Deleted shift",
         module: "Attendance",
         details: shiftId,
@@ -164,12 +164,12 @@ export async function POST(req: NextRequest) {
         overtimeEligible: Boolean(s.overtimeEligible),
         branches: Array.isArray(s.branches) ? s.branches : ["Hyderabad"],
         overnight: Boolean(s.overnight),
-        updatedBy: session.email || session.userId,
+        updatedBy: actor.email || actor.userId,
       });
 
       await AuditLog.create({
-        user: session.email || session.userId,
-        role: session.role,
+        user: actor.email || actor.userId,
+        role: actor.role,
         action: "Created shift",
         module: "Attendance",
         details: `${created.name} (${created.start}-${created.end})`,
@@ -187,7 +187,7 @@ export async function POST(req: NextRequest) {
     // action === "update"
     const shiftId = String(body.id || "SH-GEN").trim();
     const patch = body.patch || body.shift || {};
-    const updateSet: Record<string, any> = { updatedBy: session.email || session.userId };
+    const updateSet: Record<string, any> = { updatedBy: actor.email || actor.userId };
     if (patch.name !== undefined) updateSet.name = String(patch.name).trim();
     if (patch.start !== undefined) updateSet.start = String(patch.start);
     if (patch.end !== undefined) updateSet.end = String(patch.end);
@@ -207,8 +207,8 @@ export async function POST(req: NextRequest) {
     ).lean();
 
     await AuditLog.create({
-      user: session.email || session.userId,
-      role: session.role,
+      user: actor.email || actor.userId,
+      role: actor.role,
       action: "Updated shift",
       module: "Attendance",
       details: `${updated?.name || shiftId} (${updated?.start || ""}-${updated?.end || ""})`,

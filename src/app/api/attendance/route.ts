@@ -3,7 +3,7 @@ import { connectToDatabase } from "@/lib/db";
 import { Attendance } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
 import { AuditLog } from "@/models/AuditLog";
-import { getCurrentUser } from "@/lib/auth";
+import { resolveRequestActor } from "@/lib/auth";
 import { getMockStore } from "@/lib/mock-db";
 import {
   reconcileAllActiveMappings,
@@ -52,8 +52,8 @@ function formatAttendanceRecord(r: any) {
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    const isEmployee = session?.role === "employee" && session?.employeeId;
+    const actor = await resolveRequestActor(req);
+    const isEmployee = actor?.role === "employee" && actor?.employeeId;
 
     const { searchParams } = new URL(req.url);
     const date = searchParams.get("date");
@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
         query.date = date;
       }
       if (isEmployee) {
-        query.employeeId = session.employeeId;
+        query.employeeId = actor.employeeId;
       }
       const rawRecords = await Attendance.find(query).sort({ date: -1, checkIn: 1 }).lean();
       const records = rawRecords.map(formatAttendanceRecord);
@@ -81,7 +81,7 @@ export async function GET(req: NextRequest) {
         records = records.filter((a) => a.date === date);
       }
       if (isEmployee) {
-        records = records.filter((r) => r.employeeId === session.employeeId);
+        records = records.filter((r) => r.employeeId === actor.employeeId);
       }
       return NextResponse.json(
         { success: true, records, date },
@@ -95,14 +95,13 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    const roleHeader = req.headers.get("x-user-role");
-    const role = session?.role || (roleHeader === "super_admin" || roleHeader === "hr_admin" ? roleHeader : null);
+    const actor = await resolveRequestActor(req);
+    const role = actor?.role ?? null;
 
     const body = await req.json();
     const { action } = body;
 
-    if (action !== "sync_biometric" && !session && !role) {
+    if (action !== "sync_biometric" && !actor) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -195,7 +194,7 @@ export async function POST(req: NextRequest) {
         // If hardware is not directly reachable on LAN (e.g. running on Vercel cloud), trigger Office Biometric Bridge
         const bridgeResult = await dispatchBiometricSyncThroughBridge({
           action: "sync_biometric",
-          requestedBy: session?.name || "Admin",
+          requestedBy: actor?.name || "Admin",
           timeoutMs: 12000,
         });
 
@@ -277,7 +276,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const actorName = session?.name || role;
+      const actorName = actor?.name || role;
       const todayIst = getISTDateComponents(new Date()).dateStr;
       const conn = await connectToDatabase();
 
@@ -288,9 +287,9 @@ export async function POST(req: NextRequest) {
         }
         if (
           role === "manager" &&
-          session?.employeeId &&
-          emp.reportingManagerId !== session.employeeId &&
-          emp.employeeId !== session.employeeId
+          actor?.employeeId &&
+          emp.reportingManagerId !== actor.employeeId &&
+          emp.employeeId !== actor.employeeId
         ) {
           return NextResponse.json(
             { error: "Forbidden. Managers can only add manual biometric entries for their team members." },
@@ -361,7 +360,7 @@ export async function POST(req: NextRequest) {
           await AuditLog.create({
             auditId: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             user: actorName,
-            userId: session?.employeeId || session?.userId || role,
+            userId: actor?.employeeId || actor?.userId || role,
             role,
             action: "Manual Biometric Entry",
             module: "Attendance",
@@ -416,8 +415,8 @@ export async function POST(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const actor = await resolveRequestActor(req);
+    if (!actor) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const body = await req.json();
     const { attendanceId, action, requestedCheckIn, requestedCheckOut, reason, decisionNote } = body;
@@ -443,7 +442,7 @@ export async function PATCH(req: NextRequest) {
         record.confirmation = "Confirmed";
         if (record.correction) {
           record.correction.status = "Approved";
-          record.correction.reviewedBy = session.name;
+          record.correction.reviewedBy = actor.name;
           record.correction.reviewNote = decisionNote;
           record.correction.reviewedAt = new Date();
         }

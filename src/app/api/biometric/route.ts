@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { BiometricDevice, BiometricMapping, UnmappedPunch } from "@/models/Biometric";
 import { Employee } from "@/models/Employee";
-import { getCurrentUser } from "@/lib/auth";
+import { resolveRequestActor } from "@/lib/auth";
 import { getMockStore } from "@/lib/mock-db";
 import {
   reconcileEmployeePunches,
@@ -15,16 +15,23 @@ import ZKLib from "node-zklib";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
+    const actor = await resolveRequestActor(req);
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
     const conn = await connectToDatabase();
     if (conn) {
       const [devices, mappings, unmapped, employees] = await Promise.all([
         BiometricDevice.find().sort({ createdAt: -1 }).lean(),
         BiometricMapping.find().sort({ createdAt: -1 }).lean(),
-        UnmappedPunch.find({ resolved: false }).sort({ punchTime: -1 }).limit(200).lean(),
+        UnmappedPunch.find({ resolved: false })
+          .sort({ punchTime: -1 })
+          .select("deviceId biometricId punchTime")
+          .limit(5000)
+          .lean(),
         Employee.find({ status: { $in: ["Active", "Probation", "Pending Verification"] } }, "employeeId name").lean(),
       ]);
       return NextResponse.json(
@@ -51,9 +58,8 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getCurrentUser();
-    const roleHeader = req.headers.get("x-user-role");
-    const role = session?.role || (roleHeader === "super_admin" || roleHeader === "hr_admin" ? roleHeader : null);
+    const actor = await resolveRequestActor(req);
+    const role = actor?.role;
     if (!role || (role !== "super_admin" && role !== "hr_admin")) {
       return NextResponse.json({ error: "Forbidden. Admin role required." }, { status: 403 });
     }
@@ -177,7 +183,7 @@ export async function POST(req: NextRequest) {
             deviceId,
             ipAddress: targetIp,
             port: targetPort,
-            requestedBy: session?.name || "Admin",
+            requestedBy: actor?.name || "Admin",
             timeoutMs: 12000,
           });
           const dev = await BiometricDevice.findOne({ deviceId });
@@ -243,13 +249,18 @@ export async function POST(req: NextRequest) {
         );
         return NextResponse.json({ success: true, device });
       } else if (action === "map_employee") {
+        const cleanEmpId = String(employeeId || "").trim();
+        const cleanBioId = String(biometricId || "").trim();
+        if (!cleanEmpId || !cleanBioId) {
+          return NextResponse.json({ error: "Biometric ID and Employee ID are required." }, { status: 400 });
+        }
+
         const employee = await Employee.findOne({
-          $or: [{ employeeId }, { id: employeeId }],
+          $or: [{ employeeId: cleanEmpId }, { id: cleanEmpId }],
         });
         if (!employee) return NextResponse.json({ error: "Employee not found" }, { status: 404 });
 
         const devId = deviceId || "DEV-01";
-        const cleanBioId = String(biometricId).trim();
 
         const mapping = await BiometricMapping.findOneAndUpdate(
           { deviceId: devId, biometricId: cleanBioId },

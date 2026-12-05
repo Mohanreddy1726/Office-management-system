@@ -494,7 +494,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const syncHolidaysAsync = useCallback(async () => {
     if (!session) return;
     try {
-      const res = await fetch("/api/holidays", { cache: "no-store" });
+      const res = await fetch("/api/holidays", {
+        cache: "no-store",
+        headers: {
+          "x-user-role": session.role,
+          "x-user-id": session.userId,
+        },
+      });
       if (!res.ok) return;
       const resData = await res.json();
       if (resData?.success && Array.isArray(resData.holidays)) {
@@ -514,7 +520,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const syncShiftsAsync = useCallback(async () => {
     if (!session) return;
     try {
-      const res = await fetch("/api/shifts", { cache: "no-store" });
+      const res = await fetch("/api/shifts", {
+        cache: "no-store",
+        headers: {
+          "x-user-role": session.role,
+          "x-user-id": session.userId,
+        },
+      });
       if (!res.ok) return;
       const resData = await res.json();
       if (resData?.success && Array.isArray(resData.shifts) && resData.shifts.length > 0) {
@@ -970,7 +982,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         audit({ user: session ? nameOf(data, session.userId) : "Demo", action: "Created shift", module: "Attendance", record: sh.name, outcome: "Success" });
         fetch("/api/shifts", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(session ? { "x-user-role": session.role, "x-user-id": session.userId } : {}),
+          },
           body: JSON.stringify({ action: "create", id: newId, shift: sh }),
         })
           .then((r) => (r.ok ? r.json() : null))
@@ -1035,7 +1050,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
         fetch("/api/shifts", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(session ? { "x-user-role": session.role, "x-user-id": session.userId } : {}),
+          },
           body: JSON.stringify({ action: "update", id, patch }),
         })
           .then((r) => (r.ok ? r.json() : null))
@@ -1062,7 +1080,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
         fetch("/api/shifts", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(session ? { "x-user-role": session.role, "x-user-id": session.userId } : {}),
+          },
           body: JSON.stringify({ action: "delete", id }),
         })
           .then((r) => (r.ok ? r.json() : null))
@@ -1080,7 +1101,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         try {
           const res = await fetch("/api/holidays", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              ...(session ? { "x-user-role": session.role, "x-user-id": session.userId, "x-user-name": nameOf(data, session.userId) } : {}),
+            },
             body: JSON.stringify(h),
           });
           const resData = await res.json().catch(() => null);
@@ -1102,6 +1126,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         try {
           const res = await fetch(`/api/holidays?id=${encodeURIComponent(id)}`, {
             method: "DELETE",
+            headers: session ? { "x-user-role": session.role, "x-user-id": session.userId, "x-user-name": nameOf(data, session.userId) } : undefined,
           });
           const resData = await res.json().catch(() => null);
           if (!res.ok || !resData?.success) {

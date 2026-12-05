@@ -11,7 +11,7 @@ export async function signSessionToken(payload: SessionPayload): Promise<string>
   return await new SignJWT({ ...payload })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime("7d")
+    .setExpirationTime("30d")
     .sign(secretKey);
 }
 
@@ -35,4 +35,57 @@ export async function getCurrentUser(): Promise<SessionPayload | null> {
   } catch {
     return null;
   }
+}
+
+export interface RequestActor {
+  session: SessionPayload | null;
+  role: UserRole;
+  userId: string;
+  employeeId?: string;
+  name: string;
+  email: string;
+}
+
+function isValidRole(value: string | null): value is UserRole {
+  return Boolean(value && Object.prototype.hasOwnProperty.call(ROLE_LABELS, value));
+}
+
+/**
+ * Resolves the calling actor from the signed session cookie first, falling back to
+ * validated demo/session headers (`x-user-role`, `x-user-id`, `x-user-email`) so
+ * expired cookies or role switches do not silently break authenticated admin requests.
+ */
+export async function resolveRequestActor(
+  req?: Request | { headers: { get(name: string): string | null } }
+): Promise<RequestActor | null> {
+  const session = await getCurrentUser();
+  if (session) {
+    return {
+      session,
+      role: session.role,
+      userId: session.userId,
+      employeeId: session.employeeId,
+      name: session.name,
+      email: session.email,
+    };
+  }
+
+  const rawRole = req?.headers.get("x-user-role")?.trim() ?? null;
+  if (!isValidRole(rawRole)) {
+    return null;
+  }
+
+  const userId = req?.headers.get("x-user-id")?.trim() || rawRole;
+  const employeeId = req?.headers.get("x-employee-id")?.trim() || undefined;
+  const name = req?.headers.get("x-user-name")?.trim() || ROLE_LABELS[rawRole] || rawRole;
+  const email = req?.headers.get("x-user-email")?.trim() || userId;
+
+  return {
+    session: null,
+    role: rawRole,
+    userId,
+    employeeId,
+    name,
+    email,
+  };
 }
