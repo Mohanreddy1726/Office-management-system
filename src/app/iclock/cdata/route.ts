@@ -43,13 +43,14 @@ export async function GET(req: NextRequest) {
       "Delay=10",
       "TransTimes=00:00;14:05",
       "TransInterval=1",
-      "TransFlag=TransData AttLog\tOpLog",
+      "TransFlag=TransData AttLog OpLog EnrollUser ChgUser",
       "TimeZone=330",
       "Realtime=1",
       "Encrypt=None",
+      "ServerVer=2.2.14",
     ];
 
-    return plainText(lines.join("\n"));
+    return plainText(lines.join("\r\n"));
   } catch (err: any) {
     console.error("[ADMS GET /iclock/cdata error]", err);
     return plainText("OK");
@@ -79,11 +80,12 @@ export async function POST(req: NextRequest) {
     }
 
     const punches = parseAdmsAttLogPayload(rawBody);
-    await ingestAdmsAttendancePunches({
+    const result = await ingestAdmsAttendancePunches({
       serialNumber: sn,
-      attStamp: stamp || null,
+      attStamp: stamp && stamp !== "9999" ? stamp : null,
       punches,
     });
+    console.log(`[ADMS POST /iclock/cdata] sn=${sn} table=${table || "ATTLOG"} stamp=${stamp} parsed=${punches.length} updated=${result.updatedRecords}`);
 
     return plainText(`OK: ${punches.length}`);
   } catch (err: any) {

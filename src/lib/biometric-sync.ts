@@ -692,16 +692,50 @@ export async function touchAdmsDeviceHeartbeat(serialNumber?: string | null, att
     lastSync: new Date(),
   };
   if (sn) updateFields.serialNumber = sn;
-  if (attStamp && attStamp !== "0" && attStamp !== "None") {
+  // Never store sentinel "9999" as an ATTLOG stamp, or future handshakes will ignore new punches
+  const isValidAttStamp =
+    attStamp &&
+    attStamp !== "0" &&
+    attStamp !== "None" &&
+    attStamp !== "9999" &&
+    /^\d{8,}$/.test(attStamp);
+  if (isValidAttStamp) {
     updateFields.admsAttStamp = attStamp;
   }
 
   if (dev) {
     await BiometricDevice.updateOne({ _id: dev._id }, { $set: updateFields });
-    return { deviceId: dev.deviceId, name: dev.name, admsAttStamp: updateFields.admsAttStamp || dev.admsAttStamp || "0" };
+    const storedStamp = updateFields.admsAttStamp || dev.admsAttStamp;
+    const safeStamp =
+      storedStamp && storedStamp !== "9999" && /^\d{8,}$/.test(storedStamp)
+        ? storedStamp
+        : "0";
+    return { deviceId: dev.deviceId, name: dev.name, admsAttStamp: safeStamp };
   }
 
   return { deviceId: "DEV-01", name: "eSSL K30 Pro - Main Office", admsAttStamp: "0" };
+}
+
+/**
+ * Updates heartbeat and pops any one-shot ADMS control command queued for this device.
+ */
+export async function popPendingAdmsCommand(serialNumber?: string | null): Promise<string | null> {
+  const sn = serialNumber?.trim() || "";
+  const filter = sn ? { $or: [{ serialNumber: sn }, { deviceId: "DEV-01" }] } : { deviceId: "DEV-01" };
+  const dev = await BiometricDevice.findOneAndUpdate(
+    filter,
+    {
+      $set: {
+        status: "Online",
+        lastSync: new Date(),
+        ...(sn ? { serialNumber: sn } : {}),
+      },
+      $unset: { pendingAdmsCommand: "" },
+    },
+    { sort: { serialNumber: -1 } }
+  ).lean();
+
+  return dev?.pendingAdmsCommand || null;
 }
 
 /**

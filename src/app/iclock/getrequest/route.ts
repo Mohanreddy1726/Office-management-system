@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
-import { touchAdmsDeviceHeartbeat } from "@/lib/biometric-sync";
+import { popPendingAdmsCommand } from "@/lib/biometric-sync";
 
 export const dynamic = "force-dynamic";
 
-function okText() {
-  return new NextResponse("OK", {
+function plainText(body: string) {
+  return new NextResponse(body, {
     status: 200,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
@@ -24,12 +24,15 @@ export async function GET(req: NextRequest) {
     const sn = (searchParams.get("SN") || "").trim();
     const conn = await connectToDatabase();
     if (conn) {
-      await touchAdmsDeviceHeartbeat(sn || null);
+      const cmd = await popPendingAdmsCommand(sn || null);
+      if (cmd) {
+        return plainText(cmd);
+      }
     }
   } catch (err) {
     console.error("[ADMS GET /iclock/getrequest error]", err);
   }
-  return okText();
+  return plainText("OK");
 }
 
 export async function POST(req: NextRequest) {
