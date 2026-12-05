@@ -107,6 +107,13 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "cloud_sync") {
+      if (role !== "super_admin" && role !== "hr_admin") {
+        return NextResponse.json(
+          { error: "Forbidden. Only Super Admin or HR Admin can run Cloud Sync." },
+          { status: 403 }
+        );
+      }
+
       const conn = await connectToDatabase();
       if (!conn) {
         return NextResponse.json(

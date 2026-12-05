@@ -24,7 +24,7 @@ import {
 import { cn } from "@/lib/utils";
 
 export default function BiometricPage() {
-  const { data, addDevice, addMapping, addImport, setBiometricSnapshot, refreshAttendance } = useStore();
+  const { data, session, addDevice, addMapping, addImport, setBiometricSnapshot, refreshAttendance } = useStore();
   const { isAdmin } = useScope();
   const nameOf = useNames();
 
@@ -230,7 +230,10 @@ export default function BiometricPage() {
     try {
       const res = await fetch("/api/biometric", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(session?.role ? { "x-user-role": session.role } : {}),
+        },
         body: JSON.stringify({ action: "cloud_sync" }),
       });
       const json = await res.json();
@@ -401,16 +404,18 @@ export default function BiometricPage() {
           description="Manage physical biometric attendance terminals (ZKTeco, eSSL), map badge numbers to employees, and resolve unlinked punch logs."
           actions={
             <>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={cloudSyncing}
-                className="gap-1.5 text-xs shadow-sm border-sky-500/30 bg-sky-500/5 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-400"
-                onClick={handleCloudSync}
-              >
-                <Cloud className={cn("h-3.5 w-3.5", cloudSyncing && "animate-pulse text-sky-500")} />
-                {cloudSyncing ? "Cloud Syncing..." : "Cloud Sync"}
-              </Button>
+              {isAdmin && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={cloudSyncing}
+                  className="gap-1.5 text-xs shadow-sm border-sky-500/30 bg-sky-500/5 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-400"
+                  onClick={handleCloudSync}
+                >
+                  <Cloud className={cn("h-3.5 w-3.5", cloudSyncing && "animate-pulse text-sky-500")} />
+                  {cloudSyncing ? "Cloud Syncing..." : "Cloud Sync"}
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"

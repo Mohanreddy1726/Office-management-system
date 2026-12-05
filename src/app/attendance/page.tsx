@@ -61,6 +61,7 @@ const toTimeInputValue = (str?: string): string => {
 export default function AttendancePage() {
   const {
     data,
+    session,
     advanceAttendance,
     disputeAttendance,
     bulkConfirmAttendance,
@@ -163,7 +164,10 @@ export default function AttendancePage() {
       toast.loading("Sending ADMS Cloud Sync command to eSSL K30 Pro (waiting up to 20s)...", { id: "cloud-sync" });
       const res = await fetch("/api/attendance", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(session?.role ? { "x-user-role": session.role } : {}),
+        },
         body: JSON.stringify({ action: "cloud_sync", date }),
       });
       const json = await res.json();
@@ -647,16 +651,18 @@ export default function AttendancePage() {
                     <Fingerprint className={cn("h-3.5 w-3.5", syncingBiometric && "animate-spin text-primary")} />
                     {syncingBiometric ? "Syncing Biometric..." : "Sync Biometric"}
                   </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={cloudSyncing || syncingBiometric}
-                    className="gap-1.5 text-xs shadow-sm border-sky-500/30 bg-sky-500/5 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-400"
-                    onClick={handleCloudSync}
-                  >
-                    <Cloud className={cn("h-3.5 w-3.5", cloudSyncing && "animate-pulse text-sky-500")} />
-                    {cloudSyncing ? "Cloud Syncing..." : "Cloud Sync"}
-                  </Button>
+                  {isAdmin && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={cloudSyncing || syncingBiometric}
+                      className="gap-1.5 text-xs shadow-sm border-sky-500/30 bg-sky-500/5 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-400"
+                      onClick={handleCloudSync}
+                    >
+                      <Cloud className={cn("h-3.5 w-3.5", cloudSyncing && "animate-pulse text-sky-500")} />
+                      {cloudSyncing ? "Cloud Syncing..." : "Cloud Sync"}
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
