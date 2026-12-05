@@ -24,16 +24,31 @@ export async function GET(req: NextRequest) {
 
     const conn = await connectToDatabase();
     if (conn) {
-      const [devices, mappings, unmapped, employees] = await Promise.all([
+      const [devices, mappings, unmappedAgg, employees] = await Promise.all([
         BiometricDevice.find().sort({ createdAt: -1 }).lean(),
         BiometricMapping.find().sort({ createdAt: -1 }).lean(),
-        UnmappedPunch.find({ resolved: false })
-          .sort({ punchTime: -1 })
-          .select("deviceId biometricId punchTime")
-          .limit(5000)
-          .lean(),
+        UnmappedPunch.aggregate([
+          { $match: { resolved: false } },
+          {
+            $group: {
+              _id: {
+                deviceId: { $ifNull: ["$deviceId", "DEV-01"] },
+                biometricId: "$biometricId",
+              },
+              firstSeen: { $min: "$punchTime" },
+              punchCount: { $sum: 1 },
+            },
+          },
+          { $sort: { "_id.biometricId": 1 } },
+        ]),
         Employee.find({ status: { $in: ["Active", "Probation", "Pending Verification"] } }, "employeeId name").lean(),
       ]);
+      const unmapped = unmappedAgg.map((g: any) => ({
+        deviceId: g._id?.deviceId || "DEV-01",
+        biometricId: g._id?.biometricId || "",
+        punchTime: g.firstSeen,
+        punchCount: g.punchCount || 1,
+      }));
       return NextResponse.json(
         { success: true, devices, mappings, unmapped, employees },
         { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }

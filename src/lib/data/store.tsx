@@ -618,7 +618,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const syncAttendanceAsync = useCallback(async () => {
     try {
-      const res = await fetch("/api/attendance?all=true", { cache: "no-store" });
+      const res = await fetch("/api/attendance?all=true", {
+        cache: "no-store",
+        headers: session
+          ? {
+              "x-user-role": session.role,
+              "x-user-id": session.userId,
+              ...(session.employeeId ? { "x-employee-id": session.employeeId } : {}),
+            }
+          : undefined,
+      });
       if (!res.ok) return;
       const resData = await res.json();
       if (resData?.success && Array.isArray(resData.records)) {
@@ -629,7 +638,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       setAttendanceSynced(true);
     }
-  }, []);
+  }, [session]);
 
   useEffect(() => {
     const syncEmployees = () => {

@@ -43,8 +43,16 @@ export default function BiometricPage() {
 
   // Sync devices, mappings, and unmapped punches from MongoDB Atlas API
   const refreshBiometricFromApi = useCallback(async () => {
+    if (!session) return;
     try {
-      const res = await fetch("/api/biometric", { cache: "no-store" });
+      const res = await fetch("/api/biometric", {
+        cache: "no-store",
+        headers: {
+          "x-user-role": session.role,
+          "x-user-id": session.userId,
+          ...(session.employeeId ? { "x-employee-id": session.employeeId } : {}),
+        },
+      });
       if (!res.ok) return;
       const resData = await res.json();
       if (!resData?.success) return;
@@ -103,6 +111,7 @@ export default function BiometricPage() {
               const punchDate = u.punchTime
                 ? new Date(u.punchTime).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
                 : "2026-12-05";
+              const count = Number(u.punchCount || 1);
               const existing = grouped.get(key);
               if (!existing) {
                 grouped.set(key, {
@@ -110,10 +119,10 @@ export default function BiometricPage() {
                   biometricId: bioId,
                   deviceId: devId,
                   firstSeen: punchDate,
-                  punchCount: 1,
+                  punchCount: count,
                 });
               } else {
-                existing.punchCount += 1;
+                existing.punchCount += count;
                 if (punchDate < existing.firstSeen) {
                   existing.firstSeen = punchDate;
                 }
@@ -127,7 +136,7 @@ export default function BiometricPage() {
     } catch (err) {
       console.warn("Failed to load biometric data:", err);
     }
-  }, [setBiometricSnapshot]);
+  }, [session, setBiometricSnapshot]);
 
   useEffect(() => {
     refreshBiometricFromApi();
