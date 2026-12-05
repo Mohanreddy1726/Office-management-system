@@ -15,6 +15,8 @@ export interface IBiometricDevice extends Document {
   branch: string;
   enrolledUsersCount?: number;
   totalLogsCount?: number;
+  serialNumber?: string;
+  admsAttStamp?: string;
 }
 
 const BiometricDeviceSchema = new Schema<IBiometricDevice>(
@@ -37,6 +39,8 @@ const BiometricDeviceSchema = new Schema<IBiometricDevice>(
     branch: { type: String, default: "Hyderabad" },
     enrolledUsersCount: { type: Number, default: 0 },
     totalLogsCount: { type: Number, default: 0 },
+    serialNumber: { type: String },
+    admsAttStamp: { type: String },
   },
   { timestamps: true }
 );

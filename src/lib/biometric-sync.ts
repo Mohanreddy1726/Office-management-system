@@ -4,7 +4,7 @@ import { Employee } from "@/models/Employee";
 import { SyncJob } from "@/models/SyncJob";
 import ZKLib from "node-zklib";
 import net from "net";
-import { classifyLoginTime } from "@/lib/policies";
+import { classifyLoginTime, parseTimeToMinutes } from "@/lib/policies";
 
 export function getISTDateComponents(date: Date) {
   const dateStr = date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); // YYYY-MM-DD
@@ -660,4 +660,299 @@ export async function dispatchBiometricSyncThroughBridge(options?: {
   } catch (err: any) {
     return { reached: false, error: err?.message || "Failed to dispatch biometric bridge sync" };
   }
+}
+
+function istDateTimeFromTimeLabel(dateStr: string, timeStr?: string | null): Date | null {
+  if (!timeStr) return null;
+  const mins = parseTimeToMinutes(timeStr);
+  if (mins === null) return null;
+  const hh = String(Math.floor(mins / 60) % 24).padStart(2, "0");
+  const mm = String(mins % 60).padStart(2, "0");
+  const d = new Date(`${dateStr}T${hh}:${mm}:00+05:30`);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * Resolves the target BiometricDevice document for an incoming ADMS serial number
+ * and records its live online heartbeat.
+ */
+export async function touchAdmsDeviceHeartbeat(serialNumber?: string | null, attStamp?: string | null) {
+  const sn = serialNumber?.trim() || "";
+  let dev = sn
+    ? await BiometricDevice.findOne({ serialNumber: sn })
+    : null;
+  if (!dev) {
+    dev =
+      (await BiometricDevice.findOne({ deviceId: "DEV-01" })) ||
+      (await BiometricDevice.findOne({}));
+  }
+
+  const updateFields: Record<string, any> = {
+    status: "Online",
+    lastSync: new Date(),
+  };
+  if (sn) updateFields.serialNumber = sn;
+  if (attStamp && attStamp !== "0" && attStamp !== "None") {
+    updateFields.admsAttStamp = attStamp;
+  }
+
+  if (dev) {
+    await BiometricDevice.updateOne({ _id: dev._id }, { $set: updateFields });
+    return { deviceId: dev.deviceId, name: dev.name, admsAttStamp: updateFields.admsAttStamp || dev.admsAttStamp || "0" };
+  }
+
+  return { deviceId: "DEV-01", name: "eSSL K30 Pro - Main Office", admsAttStamp: "0" };
+}
+
+/**
+ * Parses eSSL / ZKTeco ADMS `ATTLOG` tab-separated lines:
+ * `PIN\tYYYY-MM-DD HH:MM:SS\tStatus\tVerify\tWorkCode...`
+ */
+export function parseAdmsAttLogPayload(rawBody: string): Array<{ biometricId: string; punchTime: Date }> {
+  const results: Array<{ biometricId: string; punchTime: Date }> = [];
+  if (!rawBody) return results;
+
+  const lines = rawBody.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // Standard ADMS separates fields by tab; tolerate multi-space separation too
+    const parts = line.includes("\t") ? line.split("\t") : line.split(/\s{2,}/);
+    let pin = (parts[0] || "").trim();
+    let tsRaw = (parts[1] || "").trim();
+
+    // Fallback if separated by single space: PIN YYYY-MM-DD HH:MM:SS ...
+    if (!tsRaw) {
+      const m = /^(\S+)\s+(\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2})/.exec(line);
+      if (m) {
+        pin = m[1].trim();
+        tsRaw = m[2].trim();
+      }
+    }
+
+    if (!pin || !tsRaw) continue;
+    const normalizedIso = `${tsRaw.replace(" ", "T")}+05:30`;
+    const punchTime = new Date(normalizedIso);
+    if (isNaN(punchTime.getTime()) || punchTime.getFullYear() < 2020) continue;
+
+    results.push({ biometricId: pin, punchTime });
+  }
+
+  return results;
+}
+
+/**
+ * Ingests real-time or batched punches pushed via eSSL ADMS (`POST /iclock/cdata`).
+ */
+export async function ingestAdmsAttendancePunches(input: {
+  serialNumber?: string | null;
+  attStamp?: string | null;
+  punches: Array<{ biometricId: string; punchTime: Date }>;
+}): Promise<{ processed: number; updatedRecords: number; unmappedSaved: number }> {
+  const devMeta = await touchAdmsDeviceHeartbeat(input.serialNumber, input.attStamp);
+  const punches = input.punches || [];
+  if (punches.length === 0) {
+    return { processed: 0, updatedRecords: 0, unmappedSaved: 0 };
+  }
+
+  const mappings = await BiometricMapping.find({ status: "Active" }).lean();
+  const pinToMapping = new Map(mappings.map((m) => [String(m.biometricId).trim(), m]));
+  const employees = await Employee.find({}, "employeeId name department branch").lean();
+  const empMap = new Map(employees.map((e) => [e.employeeId, e]));
+
+  const recentCutoffIso = getISTDateComponents(new Date(Date.now() - 35 * 86400000)).dateStr;
+
+  const unmappedBulk: any[] = [];
+  const touchedGroups = new Map<string, { employeeId: string; biometricId: string; dateStr: string; punches: Date[] }>();
+  let unmappedSaved = 0;
+
+  for (const p of punches) {
+    const pin = String(p.biometricId).trim();
+    const { dateStr } = getISTDateComponents(p.punchTime);
+    const mapping = pinToMapping.get(pin);
+
+    if (mapping) {
+      unmappedBulk.push({
+        updateOne: {
+          filter: { biometricId: pin, punchTime: p.punchTime },
+          update: {
+            $set: {
+              deviceId: devMeta.deviceId,
+              biometricId: pin,
+              punchTime: p.punchTime,
+              punchType: "Unknown",
+              resolved: true,
+              updatedAt: new Date(),
+            },
+            $setOnInsert: { createdAt: new Date() },
+          },
+          upsert: true,
+        },
+      });
+
+      const key = `${mapping.employeeId}_${dateStr}`;
+      if (!touchedGroups.has(key)) {
+        touchedGroups.set(key, {
+          employeeId: mapping.employeeId,
+          biometricId: pin,
+          dateStr,
+          punches: [],
+        });
+      }
+      touchedGroups.get(key)!.punches.push(p.punchTime);
+    } else if (dateStr >= recentCutoffIso) {
+      unmappedSaved++;
+      unmappedBulk.push({
+        updateOne: {
+          filter: { biometricId: pin, punchTime: p.punchTime },
+          update: {
+            $set: {
+              deviceId: devMeta.deviceId,
+              biometricId: pin,
+              punchTime: p.punchTime,
+              punchType: "Unknown",
+              resolved: false,
+              updatedAt: new Date(),
+            },
+            $setOnInsert: { createdAt: new Date() },
+          },
+          upsert: true,
+        },
+      });
+    }
+  }
+
+  if (unmappedBulk.length > 0) {
+    for (let i = 0; i < unmappedBulk.length; i += 500) {
+      await UnmappedPunch.bulkWrite(unmappedBulk.slice(i, i + 500), { ordered: false }).catch(() => {});
+    }
+  }
+
+  if (touchedGroups.size === 0) {
+    return { processed: punches.length, updatedRecords: 0, unmappedSaved };
+  }
+
+  const candidateEmpIds = Array.from(new Set(Array.from(touchedGroups.values()).map((g) => g.employeeId)));
+  const candidateDates = Array.from(new Set(Array.from(touchedGroups.values()).map((g) => g.dateStr)));
+  const candidatePins = Array.from(new Set(Array.from(touchedGroups.values()).map((g) => g.biometricId)));
+
+  const sortedDates = [...candidateDates].sort();
+  const minDayStart = new Date(`${sortedDates[0]}T00:00:00+05:30`);
+  const maxDayEnd = new Date(`${sortedDates[sortedDates.length - 1]}T23:59:59.999+05:30`);
+
+  const [existingAttDocs, storedDayPunches] = await Promise.all([
+    Attendance.find({ employeeId: { $in: candidateEmpIds }, date: { $in: candidateDates } }).lean(),
+    UnmappedPunch.find({
+      biometricId: { $in: candidatePins },
+      punchTime: { $gte: minDayStart, $lte: maxDayEnd },
+    })
+      .select("biometricId punchTime")
+      .lean(),
+  ]);
+
+  const existingAttMap = new Map(
+    existingAttDocs.map((doc: any) => [`${doc.employeeId}_${doc.date}`, doc])
+  );
+
+  const storedPunchMap = new Map<string, Date[]>();
+  for (const sp of storedDayPunches) {
+    if (!sp.punchTime) continue;
+    const d = new Date(sp.punchTime);
+    if (isNaN(d.getTime())) continue;
+    const { dateStr } = getISTDateComponents(d);
+    const k = `${String(sp.biometricId).trim()}_${dateStr}`;
+    if (!storedPunchMap.has(k)) storedPunchMap.set(k, []);
+    storedPunchMap.get(k)!.push(d);
+  }
+
+  const todayIst = getISTDateComponents(new Date()).dateStr;
+  const attBulkOps: any[] = [];
+
+  for (const group of touchedGroups.values()) {
+    const existing = existingAttMap.get(`${group.employeeId}_${group.dateStr}`);
+    if (existing?.confirmation === "Locked" || existing?.status === "On Leave") {
+      continue;
+    }
+    if (existing?.source === "Manual" && existing.checkIn && existing.checkOut) {
+      continue;
+    }
+
+    const mergedMap = new Map<number, Date>();
+    for (const d of group.punches) {
+      mergedMap.set(d.getTime(), d);
+    }
+    for (const d of storedPunchMap.get(`${group.biometricId}_${group.dateStr}`) || []) {
+      mergedMap.set(d.getTime(), d);
+    }
+
+    const combinedPunches = Array.from(mergedMap.values()).sort((a, b) => a.getTime() - b.getTime());
+    const summary = summarizeDayPunches(combinedPunches, group.dateStr, todayIst);
+
+    let finalCheckIn = summary.checkIn;
+    let finalCheckOut = summary.checkOut;
+    let finalHours = summary.totalHours;
+    let finalStatus = summary.status;
+    let finalException = summary.exception;
+    let finalSource: "Biometric" | "Manual" = "Biometric";
+    let finalDevice = devMeta.name || "eSSL K30 Pro - Main Office";
+
+    if (existing) {
+      // Preserve single existing checkIn/checkOut if not backed by an UnmappedPunch doc (e.g. Manual fallback)
+      const existingInDt = istDateTimeFromTimeLabel(group.dateStr, existing.checkIn);
+      const existingOutDt = istDateTimeFromTimeLabel(group.dateStr, existing.checkOut);
+      if (existingInDt || existingOutDt) {
+        const withExisting = new Map<number, Date>(mergedMap);
+        if (existingInDt) withExisting.set(existingInDt.getTime(), existingInDt);
+        if (existingOutDt) withExisting.set(existingOutDt.getTime(), existingOutDt);
+        const reSummarized = summarizeDayPunches(Array.from(withExisting.values()), group.dateStr, todayIst);
+        finalCheckIn = reSummarized.checkIn;
+        finalCheckOut = reSummarized.checkOut;
+        finalHours = reSummarized.totalHours;
+        finalStatus = reSummarized.status;
+        finalException = reSummarized.exception;
+      }
+      if (existing.source === "Manual") {
+        finalSource = "Manual";
+        finalDevice = existing.deviceUsed || finalDevice;
+      }
+    }
+
+    const emp = empMap.get(group.employeeId);
+    attBulkOps.push({
+      updateOne: {
+        filter: { employeeId: group.employeeId, date: group.dateStr },
+        update: {
+          $set: {
+            employeeId: group.employeeId,
+            employeeName: emp?.name || "Employee",
+            department: emp?.department || "Operations",
+            branch: emp?.branch || "Headquarters",
+            date: group.dateStr,
+            checkIn: finalCheckIn,
+            checkOut: finalCheckOut,
+            totalHours: finalHours,
+            status: finalStatus,
+            exception: finalException || undefined,
+            source: finalSource,
+            confirmation: "Confirmed",
+            deviceUsed: finalDevice,
+            updatedAt: new Date(),
+          },
+          $setOnInsert: { createdAt: new Date() },
+        },
+        upsert: true,
+      },
+    });
+  }
+
+  if (attBulkOps.length > 0) {
+    await Attendance.bulkWrite(attBulkOps, { ordered: false });
+  }
+
+  return {
+    processed: punches.length,
+    updatedRecords: attBulkOps.length,
+    unmappedSaved,
+  };
 }
