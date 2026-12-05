@@ -26,7 +26,7 @@ async function handleAdmsFallback(
   const { searchParams } = new URL(req.url);
   const sn = (searchParams.get("SN") || "DEV-01").trim();
 
-  if (subPath === "cdata.aspx") {
+  if (subPath === "cdata.aspx" || subPath === "querydata" || subPath === "querydata.aspx") {
     return req.method === "GET" ? cdataGet(req) : cdataPost(req);
   }
   if (subPath === "getrequest.aspx" || subPath === "ping") {
@@ -34,6 +34,12 @@ async function handleAdmsFallback(
   }
   if (subPath === "devicecmd.aspx") {
     return deviceCmdPost(req);
+  }
+
+  // Handle alternate ADMS firmware table endpoints (e.g. table=ATTLOG / tablename=ATTLOG)
+  const tableParam = (searchParams.get("table") || searchParams.get("tablename") || "").trim().toUpperCase();
+  if (req.method === "POST" && tableParam === "ATTLOG") {
+    return cdataPost(req);
   }
 
   try {
