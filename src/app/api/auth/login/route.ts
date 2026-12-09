@@ -71,15 +71,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!user.isActive) {
-      return NextResponse.json(
-        { error: "Account has been deactivated. Please contact Super Admin." },
-        { status: 403 }
-      );
-    }
-
-    // Check linked Employee record status
-    let linkedEmployee = null;
+    // Check linked Employee record status first so Resigned employees retain restricted portal access (Payslips & Documents)
+    let linkedEmployee: any = null;
     if (conn) {
       if (user.employeeId) {
         linkedEmployee = await Employee.findOne({ employeeId: user.employeeId });
@@ -97,7 +90,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (linkedEmployee && (linkedEmployee.status === "Inactive" || (linkedEmployee.status as string) === "Resigned")) {
+    const empStatus = linkedEmployee?.status as string | undefined;
+    if (empStatus === "Inactive") {
       if (conn && user._id && user.isActive) {
         await User.updateOne({ _id: user._id }, { $set: { isActive: false } });
       }
@@ -105,6 +99,18 @@ export async function POST(req: NextRequest) {
         { error: "Your employee account is marked as Inactive. Access to RenDesk has been revoked. Please contact HR or Super Admin." },
         { status: 403 }
       );
+    }
+
+    if (!user.isActive && empStatus !== "Resigned") {
+      return NextResponse.json(
+        { error: "Account has been deactivated. Please contact Super Admin." },
+        { status: 403 }
+      );
+    }
+
+    // Auto-restore login flag if previously deactivated while marked Resigned
+    if (empStatus === "Resigned" && !user.isActive && conn && user._id) {
+      await User.updateOne({ _id: user._id }, { $set: { isActive: true } });
     }
 
     // Verify password (skip check only if explicit quick demo switch for super_admin)
@@ -156,6 +162,7 @@ export async function POST(req: NextRequest) {
         role: user.role,
         employeeId: user.employeeId,
         branch: user.branch,
+        employeeStatus: linkedEmployee?.status,
         originalRole,
         originalUserId,
         originalName,

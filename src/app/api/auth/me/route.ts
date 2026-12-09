@@ -45,8 +45,10 @@ export async function GET() {
     console.error("Failed to fetch employee details", e);
   }
 
-  // If employee is inactive, revoke active session immediately
-  if (session.role !== "super_admin" && (isInactive || employee?.status === "Inactive" || (employee?.status as string) === "Resigned")) {
+  // If employee is Inactive (or user manually deactivated and not Resigned), revoke active session immediately.
+  // Resigned employees retain restricted access ONLY to Payslips (/payroll) and Documents (/documents).
+  const empStatus = (employee as any)?.status as string | undefined;
+  if (session.role !== "super_admin" && (empStatus === "Inactive" || (isInactive && empStatus !== "Resigned"))) {
     const res = NextResponse.json(
       { authenticated: false, error: "Account is inactive. Access revoked.", user: null },
       { status: 403 }
@@ -57,7 +59,10 @@ export async function GET() {
 
   return NextResponse.json({
     authenticated: true,
-    user: session,
+    user: {
+      ...session,
+      employeeStatus: empStatus,
+    },
     employee,
   });
 }

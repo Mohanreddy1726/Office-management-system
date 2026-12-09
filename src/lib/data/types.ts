@@ -323,7 +323,7 @@ export interface DocumentRecord {
   fileType?: string;
   verifiedBy?: string;
   notes?: string;
-  letterType?: "loi" | "offer" | "appointment";
+  letterType?: "loi" | "offer" | "appointment" | "experience";
   letterData?: Record<string, any>;
   acceptanceStatus?: "Pending" | "Accepted";
   acceptedAt?: string;
@@ -485,6 +485,10 @@ export interface Joiner {
 export interface Resignation {
   id: string;
   employeeId: string;
+  employeeName?: string;
+  designation?: string;
+  department?: string;
+  branch?: Branch;
   resignationDate: string;
   lastWorkingDay: string;
   noticeDays: number;
@@ -496,13 +500,17 @@ export interface Resignation {
   comments?: string;
   managerApproval: "Pending" | "Approved" | "Rejected";
   hrApproval: "Pending" | "Approved" | "Rejected";
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectionReason?: string;
+  experienceLetterDocId?: string;
   handoverDone: boolean;
   assetReturnDone: boolean;
   documentClearance: boolean;
   financeClearance: boolean;
   settlementDone: boolean;
   accountDeactivated: boolean;
-  status: "In Notice" | "Cleared" | "Settled" | "Withdrawn";
+  status: "In Notice" | "Cleared" | "Settled" | "Rejected" | "Withdrawn";
 }
 
 export interface FormerEmployee {
@@ -588,6 +596,7 @@ export interface Session {
   email?: string;
   employeeId?: string;
   branch?: string;
+  employeeStatus?: EmploymentStatus;
   originalRole?: Role;
   originalUserId?: string;
   originalName?: string;

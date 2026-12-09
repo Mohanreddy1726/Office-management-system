@@ -49,6 +49,9 @@ export function MobileNavBar() {
   const currentEmp = me();
   const role = (session?.role || "employee") as Role;
   const originalRole = (session?.originalRole || role) as Role;
+  const isResigned =
+    role !== "super_admin" &&
+    (currentEmp?.status === "Resigned" || session?.employeeStatus === "Resigned");
   const isEmployee = role === "employee";
   const isManager = role === "manager";
   const isAdmin = role === "super_admin" || role === "hr_admin";
@@ -130,7 +133,32 @@ export function MobileNavBar() {
     active: boolean;
     badge?: number | null;
     onClick?: () => void;
-  }[] = isEmployee
+  }[] = isResigned
+    ? [
+        {
+          id: "documents",
+          label: "Documents",
+          href: "/documents",
+          icon: FileText,
+          active: pathname.startsWith("/documents"),
+        },
+        {
+          id: "payroll",
+          label: "Payslip",
+          href: "/payroll",
+          icon: Wallet,
+          active: pathname.startsWith("/payroll"),
+        },
+        {
+          id: "more",
+          label: "Account",
+          href: "#",
+          icon: Menu,
+          active: moreOpen,
+          onClick: () => setMoreOpen(true),
+        },
+      ]
+    : isEmployee
     ? [
         {
           id: "dashboard",
@@ -247,7 +275,24 @@ export function MobileNavBar() {
     tone: string;
   };
 
-  const drawerItems: DrawerItem[] = isAdmin
+  const drawerItems: DrawerItem[] = isResigned
+    ? [
+        {
+          href: "/documents",
+          title: "Documents",
+          sub: "Experience letter & records",
+          icon: FileText,
+          tone: "bg-emerald-500/10 text-emerald-600",
+        },
+        {
+          href: "/payroll",
+          title: "My Payslips",
+          sub: "Salary statements & PDF",
+          icon: Wallet,
+          tone: "bg-violet-500/10 text-violet-600",
+        },
+      ]
+    : isAdmin
     ? [
         {
           href: "/payroll",
@@ -570,7 +615,7 @@ export function MobileNavBar() {
             </div>
 
             {/* Role Switch Actions on Mobile */}
-            {originalRole === "manager" && (
+            {!isResigned && originalRole === "manager" && (
               <button
                 onClick={() => handleQuickRoleSwitch(role === "manager" ? "employee" : "manager")}
                 className="w-full flex items-center justify-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 py-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-500/15 active:scale-95 transition-transform"

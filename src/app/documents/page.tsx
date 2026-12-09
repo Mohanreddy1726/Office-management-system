@@ -226,11 +226,17 @@ async function downloadDocumentFile(
     const toastId = `pdf-${Date.now()}`;
     toast.loading("Preparing A4 PDF...", { id: toastId });
     try {
-      const baseName = doc.letterType
-        ? ONBOARDING_LETTER_META[doc.letterType].pdfFilename
+      const meta =
+        doc.letterType && doc.letterType !== "experience"
+          ? ONBOARDING_LETTER_META[doc.letterType as OnboardingLetterType]
+          : undefined;
+      const baseName = meta
+        ? meta.pdfFilename
+        : doc.letterType === "experience"
+        ? "GVK_Experience_Letter.pdf"
         : `${doc.name.replace(/[\\/:*?"<>|]+/g, "_").trim() || "document"}.pdf`;
       const finalName =
-        doc.status === "Verified" && doc.letterType
+        doc.status === "Verified" && meta
           ? baseName.replace(/\.pdf$/i, "_Approved.pdf")
           : baseName;
       await downloadHtmlLetterAsPdf(html, finalName);
@@ -685,8 +691,13 @@ function DocumentsPageInner() {
   const openParam = searchParams.get("open");
   const tabParam = searchParams.get("tab");
 
-  const { data, session, pendingDocumentsCount, addDocument, decideDocument, acceptOnboardingLetter, refreshDocuments } = useStore();
+  const { data, session, pendingDocumentsCount, addDocument, decideDocument, acceptOnboardingLetter, refreshDocuments, me } = useStore();
   const { isAdmin, isEmployee, uid, inScope } = useScope();
+  const selfEmp = me();
+  const isResigned =
+    session?.role !== "super_admin" &&
+    (selfEmp?.status === "Resigned" || session?.employeeStatus === "Resigned");
+  const isRestrictedEmployee = isEmployee || isResigned;
   const nameOf = useNames();
 
   const todayIso = useMemo(() => getTodayIso(), []);
@@ -715,17 +726,17 @@ function DocumentsPageInner() {
   }, [tabParam]);
 
   // Only employee-attached documents exist in the vault (never company policies / unattached docs).
-  // HR / Super Admin see all employees' docs across branches; employees see their own Verified + Pending/Rejected docs in separate sections.
+  // HR / Super Admin see all employees' docs across branches; employees (and resigned staff) see only their own docs.
   const employeeDocuments = useMemo(() => {
     return data.documents.filter((d) => {
       if (!d.ownerId || d.category === "Company Policy" || d.category === "Policies") return false;
-      if (isAdmin) return true;
-      if (isEmployee) {
+      if (isRestrictedEmployee) {
         return d.ownerId === uid;
       }
+      if (isAdmin) return true;
       return inScope(d.ownerId) && d.status === "Verified";
     });
-  }, [data.documents, isAdmin, isEmployee, uid, inScope]);
+  }, [data.documents, isAdmin, isRestrictedEmployee, uid, inScope]);
 
   const approvedDocs = useMemo(
     () => employeeDocuments.filter((d) => d.status === "Verified"),
@@ -736,8 +747,14 @@ function DocumentsPageInner() {
       employeeDocuments
         .filter((d) => d.status === "Pending Acceptance")
         .sort((a, b) => {
-          const orderA = a.letterType ? ONBOARDING_LETTER_META[a.letterType]?.order ?? 99 : 99;
-          const orderB = b.letterType ? ONBOARDING_LETTER_META[b.letterType]?.order ?? 99 : 99;
+          const orderA =
+            a.letterType && a.letterType !== "experience"
+              ? ONBOARDING_LETTER_META[a.letterType]?.order ?? 99
+              : 99;
+          const orderB =
+            b.letterType && b.letterType !== "experience"
+              ? ONBOARDING_LETTER_META[b.letterType]?.order ?? 99
+              : 99;
           return orderA - orderB;
         }),
     [employeeDocuments]
@@ -1795,9 +1812,12 @@ function DocumentCard({
             {doc.name}
           </h3>
 
-          {doc.systemGenerated && doc.acceptanceStatus === "Accepted" && (
+          {doc.systemGenerated && (doc.acceptanceStatus === "Accepted" || doc.status === "Verified") && (
             <p className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-              <ShieldCheck className="h-3 w-3 shrink-0" /> System-generated · No signature required
+              <ShieldCheck className="h-3 w-3 shrink-0" />
+              {doc.letterType === "experience"
+                ? `HR Verified · ${doc.verifiedBy || "HR Department"}`
+                : "System-generated · No signature required"}
             </p>
           )}
 
@@ -1927,15 +1947,16 @@ function DocumentDetailSheetContent({
         </SheetDescription>
       </SheetHeader>
 
-      {doc.systemGenerated && doc.acceptanceStatus === "Accepted" && (
+      {doc.systemGenerated && (doc.acceptanceStatus === "Accepted" || doc.status === "Verified") && (
         <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-900 dark:text-emerald-200">
           <div className="flex items-center gap-2 font-semibold">
             <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            Final Approved System-Generated Letter
+            {doc.letterType === "experience" ? "HR-Verified Formal Experience Letter" : "Final Approved System-Generated Letter"}
           </div>
           <p className="mt-1 opacity-90">
-            Accepted by <strong>{doc.acceptedBy || "Employee"}</strong>
-            {doc.acceptedAt ? ` on ${new Date(doc.acceptedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}` : ""}. All approvals are recorded digitally and physical signatures are not required.
+            {doc.letterType === "experience"
+              ? `Auto-generated and verified by ${doc.verifiedBy || "HR"} upon resignation approval. Valid without physical signature.`
+              : `Accepted by ${doc.acceptedBy || "Employee"}${doc.acceptedAt ? ` on ${new Date(doc.acceptedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}` : ""}. All approvals are recorded digitally and physical signatures are not required.`}
           </p>
         </div>
       )}

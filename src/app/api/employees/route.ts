@@ -701,9 +701,9 @@ export async function PATCH(req: NextRequest) {
         { new: true }
       );
 
-      // Synchronize User account active status with Employee status
+      // Synchronize User account active status with Employee status (Resigned staff retain restricted access to Payslips & Documents)
       if (patch.status) {
-        const isNowActive = patch.status !== "Inactive" && patch.status !== "Resigned";
+        const isNowActive = patch.status !== "Inactive";
         const targetEmail = (updated?.workEmail || updated?.email || "").toLowerCase().trim();
         await User.updateMany(
           {

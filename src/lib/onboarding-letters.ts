@@ -4,9 +4,11 @@ import { AuditLog } from "@/models/AuditLog";
 import {
   ONBOARDING_LETTER_META,
   type OnboardingLetterType,
+  type ExperienceLetterPayload,
   buildLetterPayloadFromEmployee,
   encodeHtmlDataUrl,
   renderOnboardingLetterHtml,
+  renderExperienceLetterHtml,
 } from "@/lib/letter-templates";
 
 const LETTER_ORDER: OnboardingLetterType[] = ["loi", "offer", "appointment"];
@@ -99,4 +101,120 @@ export async function ensureOnboardingLettersForEmployee(
   }
 
   return { created: createdDocs.length, documents: createdDocs };
+}
+
+/**
+ * Auto-generates, automatically verifies (as HR), and attaches a Formal Experience Letter
+ * to the employee's Document vault right after HR approves their resignation request.
+ */
+export async function generateAndVerifyExperienceLetter({
+  emp,
+  resignationDate,
+  lastWorkingDay,
+  approvedBy = "HR Admin",
+  actorUserId,
+  actorRole,
+}: {
+  emp: any;
+  resignationDate: string;
+  lastWorkingDay: string;
+  approvedBy?: string;
+  actorUserId?: string;
+  actorRole?: string;
+}): Promise<{ document: any; docId: string }> {
+  const empId = String(emp?.employeeId || emp?.id || "").trim();
+  const empName = String(emp?.name || empId).trim();
+  const docId = `DOC-EXP-${empId}`;
+  const now = new Date();
+  const issueDate = now.toISOString().slice(0, 10);
+  const year = issueDate.slice(0, 4);
+  const refNumber = `GVK/HR/EXP/${empId}/${year}`;
+  const verifiedAtDisplay = now.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+
+  const payload: ExperienceLetterPayload = {
+    employeeId: empId,
+    name: empName,
+    gender: emp?.gender,
+    maritalStatus: emp?.maritalStatus,
+    designation: emp?.designation || "Executive",
+    department: emp?.department || "Operations",
+    branch: emp?.branch || "Hyderabad",
+    employmentType: emp?.employmentType || "Full-Time",
+    joiningDate: emp?.joiningDate || issueDate,
+    resignationDate: resignationDate || issueDate,
+    lastWorkingDay: lastWorkingDay || issueDate,
+    issueDate,
+    refNumber,
+    verifiedBy: approvedBy,
+    verifiedAtDisplay,
+    docId,
+  };
+
+  const html = renderExperienceLetterHtml(payload);
+  const byteLen = Buffer.byteLength(html, "utf8");
+  const sizeLabel = `${Math.max(1, Math.round(byteLen / 1024))} KB`;
+  const fileUrl = encodeHtmlDataUrl(html);
+
+  const existing = await DocumentRecord.findOne({
+    employeeId: empId,
+    letterType: "experience",
+  });
+
+  let savedDoc: any;
+  const docFields = {
+    docId,
+    title: `Experience Letter — ${empName}`,
+    category: "Contracts",
+    docNumber: refNumber,
+    confidentiality: "Internal",
+    issueDate,
+    fileUrl,
+    fileSize: sizeLabel,
+    fileType: "text/html",
+    employeeId: empId,
+    employeeName: empName,
+    uploadedBy: approvedBy,
+    status: "Verified",
+    verifiedBy: approvedBy,
+    verifiedAt: now,
+    acceptanceStatus: "Accepted",
+    acceptedBy: approvedBy,
+    acceptedAt: now,
+    letterType: "experience",
+    letterData: payload,
+    version: Number(existing?.version || 0) + 1,
+    systemGenerated: true,
+    notes: `Auto-generated & HR-verified upon resignation approval by ${approvedBy} on ${verifiedAtDisplay}.`,
+  };
+
+  if (existing) {
+    Object.assign(existing, docFields);
+    savedDoc = await existing.save();
+  } else {
+    savedDoc = await DocumentRecord.create(docFields);
+  }
+
+  try {
+    await AuditLog.create({
+      auditId: `AU-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      user: approvedBy,
+      userId: actorUserId || "HR-001",
+      role: actorRole || "hr_admin",
+      action: "Auto-Generated & Verified Formal Experience Letter",
+      module: "Documents",
+      record: `${empId} - ${empName} (${docId})`,
+      outcome: "Success",
+      details: `Issued verified Experience Letter ${refNumber} upon resignation approval`,
+    });
+  } catch {}
+
+  return { document: savedDoc, docId: savedDoc.docId || docId };
 }

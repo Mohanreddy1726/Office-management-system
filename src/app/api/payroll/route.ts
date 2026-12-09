@@ -15,8 +15,12 @@ export async function GET(req: NextRequest) {
 
     const conn = await connectToDatabase();
     if (conn) {
-      if (session.role === "employee" && session.employeeId) {
-        const myPayslips = await Payslip.find({ employeeId: session.employeeId }).sort({ period: -1 });
+      const empId = session.employeeId || session.userId;
+      const callerEmp = empId ? await Employee.findOne({ employeeId: empId }, "status").lean() : null;
+      const isResignedUser = session.role !== "super_admin" && (callerEmp as any)?.status === "Resigned";
+
+      if ((session.role === "employee" || isResignedUser) && empId) {
+        const myPayslips = await Payslip.find({ employeeId: empId }).sort({ period: -1 });
         return NextResponse.json({ success: true, isEmployee: true, payslips: myPayslips });
       }
 

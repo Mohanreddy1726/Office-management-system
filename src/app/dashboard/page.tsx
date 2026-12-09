@@ -22,6 +22,7 @@ import { classifyLoginTime, computeEmployeeLeaveSummary, evaluateMonthlyAttendan
 import { RequestCompOffDialog } from "@/components/leave/RequestCompOffDialog";
 import { CompOffApprovalsCard } from "@/components/leave/CompOffApprovalsCard";
 import { MonthlyConfirmBanner } from "@/components/attendance/MonthlyConfirmBanner";
+import { SubmitResignationModal } from "@/components/resignation/SubmitResignationModal";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, BarChart, Bar,
   PieChart, Pie, Cell, Legend, AreaChart, Area,
@@ -1562,6 +1563,11 @@ function EmployeeDashboard({ me }: { me: any }) {
   const router = useRouter();
   const [showPay, setShowPay] = useState(true);
   const [compOffModalOpen, setCompOffModalOpen] = useState(false);
+  const [resignModalOpen, setResignModalOpen] = useState(false);
+  const myResignation = useMemo(
+    () => (data.resignations || []).find((r) => r.employeeId === me.id && r.status !== "Rejected" && r.status !== "Withdrawn"),
+    [data.resignations, me.id]
+  );
 
   const realTodayIso = useMemo(() => {
     try {
@@ -1761,11 +1767,39 @@ function EmployeeDashboard({ me }: { me: any }) {
       tone: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
       onClick: () => router.push(myPendingDocCount > 0 ? "/documents?tab=pending" : "/documents"),
     },
+    ...(myResignation
+      ? []
+      : [
+          {
+            label: "Resignation",
+            sub: "Submit exit request",
+            icon: LogOut,
+            tone: "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+            onClick: () => setResignModalOpen(true),
+          },
+        ]),
   ];
 
   return (
     <div className="space-y-4 sm:space-y-5">
       <MonthlyConfirmBanner todayIso={realTodayIso} targetEmployeeId={me.id} />
+
+      {myResignation && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/5 px-4 py-3 text-xs">
+          <div className="flex items-center gap-2.5">
+            <LogOut className="h-4 w-4 text-rose-600 shrink-0" />
+            <div>
+              <p className="font-semibold text-foreground">
+                Resignation Request Submitted · HR Status: {myResignation.hrApproval}
+              </p>
+              <p className="text-muted-foreground">
+                Resigned {fmtDate(myResignation.resignationDate)} · Last Working Day {fmtDate(myResignation.lastWorkingDay)}
+              </p>
+            </div>
+          </div>
+          <StatusBadge status={myResignation.hrApproval === "Pending" ? "Pending Approval" : myResignation.status} />
+        </div>
+      )}
 
       {/* Native Mobile-First Hero Welcome Card */}
       <div className="relative overflow-hidden rounded-2xl border border-primary/15 bg-gradient-to-br from-primary/10 via-card to-indigo-500/5 p-4 shadow-sm sm:p-5">
@@ -2464,6 +2498,12 @@ function EmployeeDashboard({ me }: { me: any }) {
       </Card>
 
       <RequestCompOffDialog open={compOffModalOpen} onOpenChange={setCompOffModalOpen} />
+      <SubmitResignationModal
+        open={resignModalOpen}
+        onOpenChange={setResignModalOpen}
+        defaultEmployeeId={me.id}
+        selfService
+      />
     </div>
   );
 }

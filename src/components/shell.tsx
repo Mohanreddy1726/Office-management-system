@@ -1,7 +1,7 @@
 "use client";
 
 // Persistent application shell: sidebar, header, global search, branch selector.
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import {
@@ -94,9 +94,26 @@ import { RenDeskLogo } from "@/components/logo";
 
 export { RenDeskLogo as OfficeFlowLogo, RenDeskLogo };
 
+const RESIGNED_ALLOWED_PREFIXES = ["/payroll", "/documents"];
+
+function isAllowedRouteForResigned(pathname: string): boolean {
+  return RESIGNED_ALLOWED_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(prefix + "/")
+  );
+}
+
+function useIsResignedUser(): boolean {
+  const { session, data } = useStore();
+  if (!session || session.role === "super_admin") return false;
+  const myId = session.employeeId || session.userId;
+  const myEmp = myId ? data.employees.find((e) => e.id === myId) : undefined;
+  return myEmp?.status === "Resigned" || session.employeeStatus === "Resigned";
+}
+
 function SidebarContent({ collapsed, onNavigate, mobile }: { collapsed: boolean; onNavigate?: () => void; mobile?: boolean }) {
   const { session } = useStore();
   const role = session?.role;
+  const isResigned = useIsResignedUser();
   const pathname = usePathname();
 
   return (
@@ -114,7 +131,9 @@ function SidebarContent({ collapsed, onNavigate, mobile }: { collapsed: boolean;
       </div>
       <nav className="flex-1 overflow-y-auto px-2 py-3 scrollbar-thin">
         {NAV.map((g) => {
-          const items = g.items.filter((i) => i.roles.includes(role as Role));
+          const items = g.items
+            .filter((i) => i.roles.includes(role as Role))
+            .filter((i) => !isResigned || i.to === "/payroll" || i.to === "/documents");
           if (!items.length) return null;
           return (
             <div key={g.group} className="mb-3">
@@ -122,6 +141,7 @@ function SidebarContent({ collapsed, onNavigate, mobile }: { collapsed: boolean;
               {collapsed && !mobile && <div className="mx-2 mb-2 border-t border-border" />}
               {items.map((i) => {
                 const active = pathname === i.to || pathname.startsWith(i.to + "/");
+                const displayLabel = isResigned && i.to === "/payroll" ? "My Payslips" : i.label;
                 const link = (
                   <Link
                     href={i.to}
@@ -133,13 +153,13 @@ function SidebarContent({ collapsed, onNavigate, mobile }: { collapsed: boolean;
                     )}
                   >
                     <i.icon className="h-4 w-4 shrink-0" />
-                    {(!collapsed || mobile) && <span className="truncate">{i.label}</span>}
+                    {(!collapsed || mobile) && <span className="truncate">{displayLabel}</span>}
                   </Link>
                 );
                 return collapsed && !mobile ? (
                   <Tooltip key={i.to}>
                     <TooltipTrigger asChild>{link}</TooltipTrigger>
-                    <TooltipContent side="right">{i.label}</TooltipContent>
+                    <TooltipContent side="right">{displayLabel}</TooltipContent>
                   </Tooltip>
                 ) : (
                   <div key={i.to}>{link}</div>
@@ -156,6 +176,7 @@ function SidebarContent({ collapsed, onNavigate, mobile }: { collapsed: boolean;
 
 function ProfileArea({ collapsed }: { collapsed: boolean }) {
   const { session, emp, signOut, switchRole } = useStore();
+  const isResigned = useIsResignedUser();
   const router = useRouter();
   const [modalOpen, setModalOpen] = useState(false);
   const [targetRoleForModal, setTargetRoleForModal] = useState<Role | null>(null);
@@ -272,7 +293,7 @@ function ProfileArea({ collapsed }: { collapsed: boolean }) {
       )}
 
       {/* HR ADMIN SWITCHING LOGIC */}
-      {originalRole === "hr_admin" && (
+      {!isResigned && originalRole === "hr_admin" && (
         <>
           {session.role === "hr_admin" ? (
             <DropdownMenuItem
@@ -294,7 +315,7 @@ function ProfileArea({ collapsed }: { collapsed: boolean }) {
       )}
 
       {/* MANAGER SWITCHING LOGIC */}
-      {originalRole === "manager" && (
+      {!isResigned && originalRole === "manager" && (
         <>
           {session.role === "manager" ? (
             <DropdownMenuItem
@@ -317,12 +338,25 @@ function ProfileArea({ collapsed }: { collapsed: boolean }) {
 
       {/* REGULAR EMPLOYEE: NO SWITCH OPTIONS ARE RENDERED */}
 
-      <DropdownMenuItem asChild>
-        <Link href={`/employees/${me.id}`}>My profile</Link>
-      </DropdownMenuItem>
-      <DropdownMenuItem asChild>
-        <Link href="/notifications">Notifications</Link>
-      </DropdownMenuItem>
+      {isResigned ? (
+        <>
+          <DropdownMenuItem asChild>
+            <Link href="/documents">My Documents</Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <Link href="/payroll">My Payslips</Link>
+          </DropdownMenuItem>
+        </>
+      ) : (
+        <>
+          <DropdownMenuItem asChild>
+            <Link href={`/employees/${me.id}`}>My profile</Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <Link href="/notifications">Notifications</Link>
+          </DropdownMenuItem>
+        </>
+      )}
       <DropdownMenuSeparator />
       <DropdownMenuItem onClick={handleSignOut} className="text-danger focus:bg-danger/10">
         <LogOut className="mr-2 h-3.5 w-3.5" /> Sign out
@@ -510,6 +544,7 @@ function NotificationsBell() {
 
 function UserMenu() {
   const { session, emp, signOut, switchRole } = useStore();
+  const isResigned = useIsResignedUser();
   const router = useRouter();
   if (!session) return null;
   const foundEmp = emp(session.userId ?? "");
@@ -553,12 +588,12 @@ function UserMenu() {
           <p className="text-[11px] font-normal text-muted-foreground truncate">{ROLE_LABELS[session.role]}</p>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {originalRole === "manager" && (
+        {!isResigned && originalRole === "manager" && (
           <DropdownMenuItem onClick={() => handleQuickSwitch(session.role === "manager" ? "employee" : "manager")}>
             {session.role === "manager" ? "Switch to Employee Account" : "Switch back to Manager"}
           </DropdownMenuItem>
         )}
-        {originalRole === "hr_admin" && (
+        {!isResigned && originalRole === "hr_admin" && (
           <DropdownMenuItem onClick={() => handleQuickSwitch(session.role === "hr_admin" ? "employee" : "hr_admin")}>
             {session.role === "hr_admin" ? "Switch to Employee Account" : "Switch back to HR Admin"}
           </DropdownMenuItem>
@@ -568,12 +603,25 @@ function UserMenu() {
             Return to Super Admin
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem asChild>
-          <Link href="/notifications">Notifications</Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href={`/employees/${me.id}`}>My profile</Link>
-        </DropdownMenuItem>
+        {isResigned ? (
+          <>
+            <DropdownMenuItem asChild>
+              <Link href="/documents">My Documents</Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/payroll">My Payslips</Link>
+            </DropdownMenuItem>
+          </>
+        ) : (
+          <>
+            <DropdownMenuItem asChild>
+              <Link href="/notifications">Notifications</Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href={`/employees/${me.id}`}>My profile</Link>
+            </DropdownMenuItem>
+          </>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           className="text-rose-600 focus:bg-rose-500/10"
@@ -604,6 +652,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const crumbs = BREADCRUMBS[pathname] ?? (pathname.startsWith("/employees/") ? ["People", "Employees", "Profile"] : ["RenDesk", "Workspace"]);
 
   const originalRole = (session?.originalRole || session?.role) as Role;
+  const isResigned = useIsResignedUser();
   const isEmployee = session?.role === "employee";
   const isSuperAdminImpersonating = originalRole === "super_admin" && session?.role !== "super_admin";
   const isHrInEmployeeMode = originalRole === "hr_admin" && session?.role === "employee";
@@ -686,13 +735,26 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <span className="text-[11px]">Install App</span>
                 </button>
               )}
-              {!isEmployee && <GlobalSearch />}
-              {!isEmployee && <BranchSelector />}
-              <NotificationsBell />
-              {!isEmployee && <QuickCreate />}
+              {!isEmployee && !isResigned && <GlobalSearch />}
+              {!isEmployee && !isResigned && <BranchSelector />}
+              {!isResigned && <NotificationsBell />}
+              {!isEmployee && !isResigned && <QuickCreate />}
               <UserMenu />
             </div>
           </header>
+
+          {isResigned && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/25 bg-rose-500/10 px-4 py-2 text-xs font-medium text-rose-900 dark:text-rose-200">
+              <span>
+                <strong>Resigned Account:</strong> Access is restricted strictly to your <strong>Payslips</strong> and <strong>Documents</strong> (including your HR-verified Experience Letter).
+              </span>
+              <div className="flex items-center gap-2">
+                <Link href="/documents" className="underline font-semibold hover:opacity-80">Documents</Link>
+                <span>·</span>
+                <Link href="/payroll" className="underline font-semibold hover:opacity-80">Payslips</Link>
+              </div>
+            </div>
+          )}
 
           {isSuperAdminImpersonating && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs font-medium text-amber-900 dark:text-amber-200">
@@ -764,6 +826,14 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 function RoleGate({ pathname, children }: { pathname: string; children: ReactNode }) {
   const { session, hydrated, data } = useStore();
+  const isResigned = useIsResignedUser();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (hydrated && session && isResigned && !isAllowedRouteForResigned(pathname)) {
+      router.replace("/documents");
+    }
+  }, [hydrated, session, isResigned, pathname, router]);
 
   // If store is still hydrating, show loader
   if (!hydrated) {
@@ -781,6 +851,32 @@ function RoleGate({ pathname, children }: { pathname: string; children: ReactNod
         <p className="text-lg font-semibold text-foreground">Authentication Required</p>
         <p className="mt-1 text-sm text-muted-foreground">Please sign in to access RenDesk.</p>
         <Link href="/login" className="mt-4 inline-block rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">Sign in</Link>
+      </div>
+    );
+  }
+
+  // Resigned employees may ONLY access Payslips (/payroll) and Documents (/documents)
+  if (isResigned && !isAllowedRouteForResigned(pathname)) {
+    return (
+      <div className="mx-auto mt-16 max-w-md rounded-2xl border border-rose-500/30 bg-card p-8 text-center shadow-sm">
+        <p className="text-lg font-semibold text-foreground">Account Access Restricted</p>
+        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+          Your resignation has been approved by HR. Portal access is limited to your <strong>Payslips</strong> and <strong>Documents</strong> (including your verified Experience Letter).
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <Link
+            href="/documents"
+            className="inline-flex items-center rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
+          >
+            Open My Documents
+          </Link>
+          <Link
+            href="/payroll"
+            className="inline-flex items-center rounded-lg border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground hover:bg-muted"
+          >
+            Open My Payslips
+          </Link>
+        </div>
       </div>
     );
   }

@@ -1012,3 +1012,213 @@ export function encodeHtmlDataUrl(html: string): string {
       : btoa(unescape(encodeURIComponent(html)));
   return `data:text/html;charset=utf-8;base64,${b64}`;
 }
+
+export interface ExperienceLetterPayload {
+  employeeId: string;
+  name: string;
+  gender?: string;
+  maritalStatus?: string;
+  designation: string;
+  department: string;
+  branch: string;
+  employmentType: string;
+  joiningDate: string;
+  resignationDate: string;
+  lastWorkingDay: string;
+  issueDate: string;
+  refNumber: string;
+  verifiedBy: string;
+  verifiedAtDisplay: string;
+  docId?: string;
+}
+
+function getPronouns(gender?: string): { subject: string; object: string; possessive: string } {
+  const g = (gender || "").trim().toLowerCase();
+  if (g === "male") return { subject: "he", object: "him", possessive: "his" };
+  if (g === "female") return { subject: "she", object: "her", possessive: "her" };
+  return { subject: "they", object: "them", possessive: "their" };
+}
+
+function formatTenureSummary(startIso?: string, endIso?: string): string {
+  if (!startIso || !endIso) return "";
+  const s = new Date(startIso);
+  const e = new Date(endIso);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime()) || e < s) return "";
+  const totalDays = Math.max(1, Math.round((e.getTime() - s.getTime()) / 86400000));
+  const years = Math.floor(totalDays / 365);
+  const months = Math.floor((totalDays % 365) / 30);
+  const parts: string[] = [];
+  if (years > 0) parts.push(`${years} ${years === 1 ? "Year" : "Years"}`);
+  if (months > 0) parts.push(`${months} ${months === 1 ? "Month" : "Months"}`);
+  if (parts.length === 0) parts.push(`${totalDays} ${totalDays === 1 ? "Day" : "Days"}`);
+  return parts.join(" ");
+}
+
+export function renderExperienceLetterHtml(payload: ExperienceLetterPayload): string {
+  const salutation = escHtml(getSalutationTitle(payload.gender, payload.maritalStatus));
+  const empName = escHtml(payload.name);
+  const empId = escHtml(payload.employeeId);
+  const designation = escHtml(payload.designation);
+  const department = escHtml(payload.department);
+  const branch = escHtml(payload.branch || "Hyderabad");
+  const empType = escHtml(payload.employmentType || "Full-Time");
+  const joiningDate = escHtml(formatDateDDMMYYYY(payload.joiningDate));
+  const resignationDate = escHtml(formatDateDDMMYYYY(payload.resignationDate));
+  const lastWorkingDay = escHtml(formatDateDDMMYYYY(payload.lastWorkingDay));
+  const issueDate = escHtml(formatDateDDMMYYYY(payload.issueDate));
+  const refNumber = escHtml(payload.refNumber);
+  const verifiedBy = escHtml(payload.verifiedBy || "HR Department");
+  const verifiedAt = escHtml(payload.verifiedAtDisplay);
+  const docRef = escHtml(payload.docId || "");
+  const pronouns = getPronouns(payload.gender);
+  const tenureLabel = escHtml(formatTenureSummary(payload.joiningDate, payload.lastWorkingDay));
+  const posCap = pronouns.possessive.charAt(0).toUpperCase() + pronouns.possessive.slice(1);
+  const subjCap = pronouns.subject.charAt(0).toUpperCase() + pronouns.subject.slice(1);
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GVK Experience Letter — ${empName}</title>
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+body{font-family:'Poppins',sans-serif;background:#e2e8f0;margin:0;padding:20px 0;color:#1e293b;}
+.page{width:794px;height:1123px;background:white;margin:0 auto;padding:34px 44px 70px 44px;position:relative;overflow:hidden;}
+.watermark{position:absolute;top:52%;left:50%;transform:translate(-50%,-50%);width:390px;opacity:0.05;z-index:0;}
+.header{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0f172a;padding-bottom:14px;position:relative;z-index:2;}
+.logo-section{display:flex;align-items:center;gap:14px;}
+.logo-box{width:58px;}
+.logo-text{width:280px;}
+.company-details{text-align:right;font-size:11.5px;line-height:1.55;color:#475569;}
+.meta-row{display:flex;justify-content:space-between;align-items:center;margin-top:20px;font-size:12.5px;color:#334155;position:relative;z-index:2;}
+.title{text-align:center;margin:28px 0 22px 0;position:relative;z-index:2;}
+.title h1{font-size:26px;font-weight:700;color:#0f172a;letter-spacing:0.6px;text-transform:uppercase;}
+.title p{margin-top:4px;font-size:12.5px;font-weight:600;letter-spacing:1.6px;color:#020b2c;text-transform:uppercase;}
+.content{position:relative;z-index:2;}
+.content p{font-size:13.5px;line-height:1.9;margin-bottom:16px;text-align:justify;}
+.highlight{font-weight:600;color:#0f172a;}
+.details-table{width:100%;border-collapse:collapse;margin:18px 0 20px 0;}
+.details-table td{border:1px solid #cbd5e1;padding:9px 12px;font-size:12.5px;}
+.details-table td.lbl{width:24%;font-weight:600;background:#f8fafc;color:#0f172a;}
+.details-table td.val{width:26%;color:#1e293b;}
+.verified-card{margin-top:26px;border:1.5px solid #10b981;background:#ecfdf5;border-radius:12px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:16px;position:relative;z-index:2;}
+.verified-left h4{font-size:12.5px;font-weight:700;color:#065f46;text-transform:uppercase;letter-spacing:0.5px;}
+.verified-left p{font-size:11.5px;color:#047857;margin-top:3px;line-height:1.5;}
+.verified-stamp{border:2px solid #059669;color:#065f46;background:white;border-radius:8px;padding:8px 12px;text-align:center;font-size:10.5px;font-weight:700;letter-spacing:0.4px;shrink:0;}
+.sign-block{margin-top:34px;display:flex;justify-content:space-between;align-items:flex-end;position:relative;z-index:2;}
+.sign-left{font-size:12.5px;color:#334155;line-height:1.65;}
+.sign-left strong{color:#0f172a;}
+.sign-right{text-align:right;font-size:11.5px;color:#475569;}
+.footer{position:absolute;bottom:20px;left:44px;right:44px;display:flex;justify-content:space-between;border-top:1px solid #cbd5e1;padding-top:8px;font-size:11px;color:#64748b;background:white;z-index:2;}
+@media print{body{background:white;padding:0;}.page{margin:0;}}
+</style>
+</head>
+<body>
+<div class="page">
+  <img class="watermark" crossorigin="anonymous" src="${GVK_LOGO_MARK_URL}" alt="">
+  <div class="header">
+    <div class="logo-section">
+      <img class="logo-box" crossorigin="anonymous" src="${GVK_LOGO_MARK_URL}" alt="GVK">
+      <img class="logo-text" crossorigin="anonymous" src="${GVK_LOGO_TEXT_URL}" alt="GVK Edutech">
+    </div>
+    <div class="company-details">
+      GVK Edutech Pvt. Ltd.<br>
+      Hyderabad, Telangana, India<br>
+      www.gvkedutech.com<br>
+      hr@gvkedutech.com
+    </div>
+  </div>
+
+  <div class="meta-row">
+    <div><strong>Ref No:</strong> ${refNumber}</div>
+    <div><strong>Issue Date:</strong> ${issueDate}</div>
+  </div>
+
+  <div class="title">
+    <h1>Experience Certificate</h1>
+    <p>To Whomsoever It May Concern</p>
+  </div>
+
+  <div class="content">
+    <p>
+      This is to certify that <span class="highlight">${salutation} ${empName}</span> (Employee ID: <span class="highlight">${empId}</span>)
+      was employed with <span class="highlight">GVK Edutech Pvt. Ltd.</span> on a <span class="highlight">${empType}</span> basis
+      as <span class="highlight">${designation}</span> in the <span class="highlight">${department}</span> department
+      at our <span class="highlight">${branch}</span> branch from <span class="highlight">${joiningDate}</span> to <span class="highlight">${lastWorkingDay}</span>${tenureLabel ? ` (Total Tenure: <span class="highlight">${tenureLabel}</span>)` : ""}.
+    </p>
+
+    <table class="details-table">
+      <tr>
+        <td class="lbl">Employee Name</td><td class="val"><strong>${empName}</strong></td>
+        <td class="lbl">Employee ID</td><td class="val">${empId}</td>
+      </tr>
+      <tr>
+        <td class="lbl">Designation</td><td class="val">${designation}</td>
+        <td class="lbl">Department</td><td class="val">${department}</td>
+      </tr>
+      <tr>
+        <td class="lbl">Work Location</td><td class="val">${branch}</td>
+        <td class="lbl">Employment Type</td><td class="val">${empType}</td>
+      </tr>
+      <tr>
+        <td class="lbl">Date of Joining</td><td class="val">${joiningDate}</td>
+        <td class="lbl">Resignation Date</td><td class="val">${resignationDate}</td>
+      </tr>
+      <tr>
+        <td class="lbl">Last Working Day</td><td class="val"><strong>${lastWorkingDay}</strong></td>
+        <td class="lbl">Relieving Status</td><td class="val"><strong>Approved &amp; Relieved</strong></td>
+      </tr>
+    </table>
+
+    <p>
+      During ${pronouns.possessive} tenure with the organization, <span class="highlight">${salutation} ${empName}</span> demonstrated strong professional competence,
+      dedication, and integrity in discharging ${pronouns.possessive} assigned responsibilities. ${posCap} conduct and work performance throughout
+      ${pronouns.possessive} association with GVK Edutech Pvt. Ltd. were found to be commendable.
+    </p>
+
+    <p>
+      Following formal submission of resignation on <span class="highlight">${resignationDate}</span> and subsequent review &amp; approval by Human Resources,
+      ${salutation} ${empName} stands relieved from the services of GVK Edutech Pvt. Ltd. effective close of business hours on
+      <span class="highlight">${lastWorkingDay}</span>. ${subjCap} has completed relieving formalities and holds no pending disciplinary dues with the organization.
+    </p>
+
+    <p>
+      We thank ${salutation} ${empName} for ${pronouns.possessive} valuable contributions to GVK Edutech Pvt. Ltd. and wish ${pronouns.object} every success in all future endeavors.
+    </p>
+  </div>
+
+  <div class="verified-card">
+    <div class="verified-left">
+      <h4>Digitally Verified by Human Resources</h4>
+      <p>
+        Approved &amp; Verified By: <strong>${verifiedBy}</strong> &bull; Verified On: <strong>${verifiedAt}</strong><br>
+        ${docRef ? `Document ID: <strong>${docRef}</strong> &bull; ` : ""}System-generated official record &bull; Valid without physical signature
+      </p>
+    </div>
+    <div class="verified-stamp">
+      HR VERIFIED<br>OFFICIAL RECORD
+    </div>
+  </div>
+
+  <div class="sign-block">
+    <div class="sign-left">
+      <strong>For GVK Edutech Pvt. Ltd.</strong><br>
+      Human Resources Department<br>
+      Authorized Digital Verification: ${verifiedBy}
+    </div>
+    <div class="sign-right">
+      Generated via RenDesk HRIS<br>
+      Ref: ${refNumber}
+    </div>
+  </div>
+
+  <div class="footer">
+    <div>GVK Edutech Pvt. Ltd. · Confidential HR Experience Record</div>
+    <div>Page 1 of 1</div>
+  </div>
+</div>
+</body>
+</html>`;
+}

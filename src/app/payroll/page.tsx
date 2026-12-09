@@ -99,8 +99,12 @@ function getBankDetails(e: Employee) {
 }
 
 export default function PayrollPage() {
-  const { data, me, attendanceSynced, advancePayroll, reopenPayroll, createPayrollRun } = useStore();
+  const { data, me, session, attendanceSynced, advancePayroll, reopenPayroll, createPayrollRun } = useStore();
   const { isEmployee, uid, role, isAdmin } = useScope();
+  const selfEmp = me();
+  const isResigned =
+    session?.role !== "super_admin" &&
+    (selfEmp?.status === "Resigned" || session?.employeeStatus === "Resigned");
   const nameOf = useNames();
 
   // 5-Stage Payroll Workflow as requested:
@@ -155,11 +159,23 @@ export default function PayrollPage() {
   const [adjustLopOpen, setAdjustLopOpen] = useState<Employee | null>(null);
   const [lockConfirmOpen, setLockConfirmOpen] = useState(false);
 
-  // Eligible employees
+  // Eligible employees for payroll runs (plus self when resigned so personal payslip summary renders cleanly)
   const eligible = useMemo(
     () => data.employees.filter((e) => e.status !== "Inactive" && e.status !== "Resigned"),
     [data.employees]
   );
+
+  const personalSelfEmployee = useMemo(
+    () => (uid ? data.employees.find((e) => e.id === uid) : undefined),
+    [data.employees, uid]
+  );
+
+  const payrollScopeEmployees = useMemo(() => {
+    if (personalSelfEmployee && !eligible.some((e) => e.id === personalSelfEmployee.id)) {
+      return [...eligible, personalSelfEmployee];
+    }
+    return eligible;
+  }, [eligible, personalSelfEmployee]);
 
   const filteredEmployees = useMemo(() => {
     return eligible.filter((e) => {
@@ -174,7 +190,7 @@ export default function PayrollPage() {
 
   // Calculations per employee (including automatic policy-driven LOP & Comp-Off encashment)
   const payrollItems = useMemo(() => {
-    return eligible.map((e) => {
+    return payrollScopeEmployees.map((e) => {
       const empIncentives = incentives.filter((i) => i.employeeId === e.id);
       const totalIncentives = empIncentives.reduce((s, i) => s + i.amount, 0);
 
@@ -216,7 +232,7 @@ export default function PayrollPage() {
         isVerified: verifiedIds.has(e.id),
       };
     });
-  }, [eligible, incentives, miscDeductions, lopRecords, verifiedIds, data.salaryStructures, data.attendance, data.leaves, data.holidays, activePeriod]);
+  }, [payrollScopeEmployees, incentives, miscDeductions, lopRecords, verifiedIds, data.salaryStructures, data.attendance, data.leaves, data.holidays, activePeriod]);
 
   // Aggregate metrics
   const totalBaseGross = payrollItems.reduce((s, p) => s + p.employee.monthlyGross, 0);
@@ -277,8 +293,8 @@ export default function PayrollPage() {
     ];
   }, [eligible]);
 
-  // Self-Service View for non-admins (regular employees and managers)
-  if (!isAdmin) {
+  // Self-Service View for non-admins (regular employees, managers, and resigned staff)
+  if (!isAdmin || isResigned) {
     const self = data.employees.find((e) => e.id === uid);
     const selfItem = payrollItems.find((p) => p.employee.id === uid);
     const waitForAttendance = !attendanceSynced && data.attendance.length === 0;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useStore } from "@/lib/data/store";
 import { PageHeader, KpiCard, StatusBadge, TabsShell, Field } from "@/components/shared";
@@ -17,18 +17,28 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { AppShell } from "@/components/shell";
+import { SubmitResignationModal } from "@/components/resignation/SubmitResignationModal";
 import {
   UserPlus, LogOut, ListChecks, History, Check, X,
   LayoutGrid, List, Mail, Calendar, Building2, Shield,
   ArrowUpRight, AlertCircle, FileCheck2, Clock, CheckCircle2,
-  Send, UserCheck, Briefcase, Download, Plus, Phone, Sparkles, AlertTriangle
+  Send, UserCheck, Briefcase, Download, Plus, Phone, Sparkles, AlertTriangle, Loader2
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export default function OnboardingPage() {
-  const { data, addOnboardingTaskUpdate, addJoiner, addResignation, addOnboardingTask } = useStore();
+  const { data, addOnboardingTaskUpdate, addJoiner, decideResignation, addOnboardingTask } = useStore();
   const { isAdmin } = useScope();
   const [tab, setTab] = useState("joiners");
+  const [processingResId, setProcessingResId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const t = new URLSearchParams(window.location.search).get("tab");
+    if (t && ["joiners", "tasks", "exits", "former"].includes(t)) {
+      setTab(t);
+    }
+  }, []);
   const [view, setView] = useState<"cards" | "table">("cards");
   const [q, setQ] = useState("");
 
@@ -145,6 +155,26 @@ export default function OnboardingPage() {
       </span>
     );
 
+  const handleResignationDecision = async (res: Resignation, decision: "approve" | "reject") => {
+    setProcessingResId(res.id);
+    try {
+      const result = await decideResignation(res.id, decision);
+      if (!result.ok) {
+        toast.error(result.error || "Failed to update resignation request");
+        return;
+      }
+      if (decision === "approve") {
+        toast.success("Resignation approved by HR", {
+          description: "Formal Experience Letter has been auto-generated, verified by HR, attached to Documents, and employee account access is restricted to Payslips & Documents.",
+        });
+      } else {
+        toast.info("Resignation request rejected");
+      }
+    } finally {
+      setProcessingResId(null);
+    }
+  };
+
   const resCols: Column<Resignation>[] = [
     { key: "e", header: "Employee", render: (r) => <Person id={r.employeeId} /> },
     { key: "r", header: "Resigned", render: (r) => fmtDate(r.resignationDate) },
@@ -155,6 +185,39 @@ export default function OnboardingPage() {
     { key: "a", header: "Assets", render: (r) => flag(r.assetReturnDone), hideOnMobile: true },
     { key: "f", header: "Finance", render: (r) => flag(r.financeClearance), hideOnMobile: true },
     { key: "s", header: "Status", render: (r) => <StatusBadge status={r.status} /> },
+    {
+      key: "act",
+      header: "HR Action",
+      render: (r) =>
+        r.hrApproval === "Pending" ? (
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              disabled={processingResId === r.id}
+              onClick={() => handleResignationDecision(r, "approve")}
+              className="h-7 gap-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] px-2"
+            >
+              {processingResId === r.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+              Approve
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={processingResId === r.id}
+              onClick={() => handleResignationDecision(r, "reject")}
+              className="h-7 gap-1 border-rose-300 text-rose-600 hover:bg-rose-50 text-[11px] px-2"
+            >
+              <X className="h-3 w-3" /> Reject
+            </Button>
+          </div>
+        ) : r.hrApproval === "Approved" ? (
+          <Link href="/documents" className="text-[11px] font-semibold text-emerald-700 hover:underline inline-flex items-center gap-1">
+            <FileCheck2 className="h-3.5 w-3.5" /> Experience Letter Verified
+          </Link>
+        ) : (
+          <span className="text-[11px] text-muted-foreground">Declined</span>
+        ),
+    },
   ];
 
   const formerCols: Column<FormerEmployee>[] = [
@@ -328,7 +391,13 @@ export default function OnboardingPage() {
             (view === "cards" ? (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
                 {filteredResignations.map((r) => (
-                  <ResignationCard key={r.id} resignation={r} />
+                  <ResignationCard
+                    key={r.id}
+                    resignation={r}
+                    busy={processingResId === r.id}
+                    onApprove={() => handleResignationDecision(r, "approve")}
+                    onReject={() => handleResignationDecision(r, "reject")}
+                  />
                 ))}
               </div>
             ) : (
@@ -371,14 +440,9 @@ export default function OnboardingPage() {
         />
 
         {/* Submit Resignation Dialog */}
-        <SubmitResignationDialog
+        <SubmitResignationModal
           open={resignOpen}
           onOpenChange={setResignOpen}
-          onSubmit={(r) => {
-            addResignation(r);
-            setResignOpen(false);
-            toast.success(`Resignation request registered`);
-          }}
         />
       </div>
     </AppShell>
@@ -592,9 +656,22 @@ function OnboardingTaskCard({
   );
 }
 
-function ResignationCard({ resignation }: { resignation: Resignation }) {
+function ResignationCard({
+  resignation,
+  busy,
+  onApprove,
+  onReject,
+}: {
+  resignation: Resignation;
+  busy?: boolean;
+  onApprove?: () => void;
+  onReject?: () => void;
+}) {
   const { data } = useStore();
   const emp = data.employees.find((e) => e.id === resignation.employeeId);
+  const expDoc = resignation.experienceLetterDocId
+    ? data.documents.find((d) => d.id === resignation.experienceLetterDocId || d.letterType === "experience" && d.ownerId === resignation.employeeId)
+    : data.documents.find((d) => d.ownerId === resignation.employeeId && d.letterType === "experience");
 
   return (
     <div className="flex flex-col justify-between rounded-2xl border border-border bg-card p-5 shadow-sm transition-all hover:border-primary/30 hover:shadow-md">
@@ -699,26 +776,54 @@ function ResignationCard({ resignation }: { resignation: Resignation }) {
 
       {/* Footer */}
       <div>
+        {resignation.hrApproval === "Approved" && (
+          <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 font-semibold">
+              <FileCheck2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+              HR Verified Experience Letter Attached
+            </span>
+            <Link href="/documents" className="font-semibold underline hover:text-emerald-900">
+              View
+            </Link>
+          </div>
+        )}
         <div className="my-3 border-t border-border/60" />
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-muted-foreground">{resignation.noticeDays} days notice</span>
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => toast.success(`Exit interview scheduled for ${emp?.name}`)}
-              className="h-8 gap-1 text-xs"
-            >
-              Exit Interview
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => toast.success(`Relieving letter generated for ${emp?.name}`)}
-              className="h-8 gap-1 text-xs bg-slate-100 hover:bg-slate-200 border border-slate-200"
-            >
-              <FileCheck2 className="h-3.5 w-3.5" /> Relieving Letter
-            </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] text-muted-foreground">
+            {resignation.noticeDays} days notice{expDoc ? " · Restricted to Payslips & Docs" : ""}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {resignation.hrApproval === "Pending" ? (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={onReject}
+                  className="h-8 gap-1 text-xs border-rose-300 text-rose-600 hover:bg-rose-50"
+                >
+                  <X className="h-3.5 w-3.5" /> Reject
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={onApprove}
+                  className="h-8 gap-1 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                >
+                  {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                  Approve &amp; Issue Letter
+                </Button>
+              </>
+            ) : resignation.hrApproval === "Approved" ? (
+              <Link
+                href="/documents"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                <FileCheck2 className="h-3.5 w-3.5" /> Open Experience Letter
+              </Link>
+            ) : (
+              <span className="text-xs font-medium text-rose-600">Rejected by HR</span>
+            )}
           </div>
         </div>
       </div>

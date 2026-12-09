@@ -30,11 +30,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { ArrowLeft, Mail, Phone, MapPin, Pencil, GraduationCap, Briefcase, Landmark, ShieldCheck, User, AlertTriangle, Loader2, Trash2 } from "lucide-react";
+import { ArrowLeft, Mail, Phone, MapPin, Pencil, GraduationCap, Briefcase, Landmark, ShieldCheck, User, AlertTriangle, Loader2, Trash2, LogOut } from "lucide-react";
 import type { Employee, EmploymentStatus } from "@/lib/data/types";
 import { AppShell } from "@/components/shell";
 import { DeleteEmployeeDialog } from "@/components/employees/DeleteEmployeeDialog";
 import { AvatarUploadField } from "@/components/employees/AvatarUploadField";
+import { SubmitResignationModal } from "@/components/resignation/SubmitResignationModal";
 
 export default function EmployeeDetailPage() {
   const params = useParams();
@@ -45,6 +46,7 @@ export default function EmployeeDetailPage() {
   const isSuperAdmin = session?.role === "super_admin";
   const [tab, setTab] = useState("overview");
   const [edit, setEdit] = useState(false);
+  const [resignOpen, setResignOpen] = useState(false);
   const [deleteEmp, setDeleteEmp] = useState<Employee | null>(null);
   const [isResending, setIsResending] = useState(false);
 
@@ -169,45 +171,57 @@ export default function EmployeeDetailPage() {
               title={e.name}
               description={`${e.designation} · ${e.department} · ${e.branch}`}
               actions={
-                isAdmin ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {e.status === "Pending Verification" && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="gap-1.5 text-xs border-amber-300 bg-amber-50/80 text-amber-900 hover:bg-amber-100 font-medium"
-                        onClick={handleResendVerification}
-                        disabled={isResending}
-                      >
-                        {isResending ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-700" />
-                        ) : (
-                          <Mail className="h-3.5 w-3.5 text-amber-700" />
-                        )}
-                        <span>Resend Verification Link</span>
-                      </Button>
-                    )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {(e.id === uid || isAdmin) && e.status !== "Resigned" && e.status !== "Inactive" && e.status !== "On Notice" && (
                     <Button
                       size="sm"
                       variant="outline"
-                      className="gap-1.5 text-xs"
-                      onClick={() => setEdit(true)}
+                      className="gap-1.5 text-xs border-rose-200 bg-rose-50/80 text-rose-700 hover:bg-rose-100 font-medium"
+                      onClick={() => setResignOpen(true)}
                     >
-                      <Pencil className="h-3.5 w-3.5" /> Edit Profile
+                      <LogOut className="h-3.5 w-3.5" /> Submit Resignation
                     </Button>
-                    {isSuperAdmin && (
+                  )}
+                  {isAdmin && (
+                    <>
+                      {e.status === "Pending Verification" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="gap-1.5 text-xs border-amber-300 bg-amber-50/80 text-amber-900 hover:bg-amber-100 font-medium"
+                          onClick={handleResendVerification}
+                          disabled={isResending}
+                        >
+                          {isResending ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-700" />
+                          ) : (
+                            <Mail className="h-3.5 w-3.5 text-amber-700" />
+                          )}
+                          <span>Resend Verification Link</span>
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="outline"
-                        className="gap-1.5 text-xs border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 hover:text-rose-800 font-medium"
-                        onClick={() => setDeleteEmp(e)}
+                        className="gap-1.5 text-xs"
+                        onClick={() => setEdit(true)}
                       >
-                        <Trash2 className="h-3.5 w-3.5 text-rose-600" />
-                        <span>Delete Employee</span>
+                        <Pencil className="h-3.5 w-3.5" /> Edit Profile
                       </Button>
-                    )}
-                  </div>
-                ) : undefined
+                      {isSuperAdmin && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="gap-1.5 text-xs border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 hover:text-rose-800 font-medium"
+                          onClick={() => setDeleteEmp(e)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                          <span>Delete Employee</span>
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </div>
               }
             />
             <div className="-mt-3 flex flex-wrap gap-4 text-xs text-muted-foreground">
@@ -592,6 +606,13 @@ export default function EmployeeDetailPage() {
             setDeleteEmp(null);
             router.push("/employees");
           }}
+        />
+
+        <SubmitResignationModal
+          open={resignOpen}
+          onOpenChange={setResignOpen}
+          defaultEmployeeId={e.id}
+          selfService={!isAdmin}
         />
       </div>
     </AppShell>

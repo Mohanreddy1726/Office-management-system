@@ -142,13 +142,13 @@ export async function POST(req: NextRequest) {
         targetEmp = store.employees.find((e) => e.employeeId === targetUserId || e.workEmail === targetEmail);
       }
 
-      if (targetEmp && (targetEmp.status === "Inactive" || (targetEmp.status as string) === "Resigned")) {
+      if (targetEmp && targetEmp.status === "Inactive") {
         return NextResponse.json(
           { error: "Cannot switch to an inactive employee account." },
           { status: 403 }
         );
       }
-      if (targetUser && !targetUser.isActive) {
+      if (targetUser && !targetUser.isActive && (targetEmp?.status as string) !== "Resigned") {
         return NextResponse.json(
           { error: "Cannot switch to a deactivated user account." },
           { status: 403 }

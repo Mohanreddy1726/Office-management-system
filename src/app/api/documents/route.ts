@@ -23,8 +23,10 @@ export async function GET() {
 
     const conn = await connectToDatabase();
     if (conn) {
-      const isEmployee = session.role === "employee";
       const empId = session.employeeId || session.userId;
+      const callerEmp = empId ? await Employee.findOne({ employeeId: empId }, "status").lean() : null;
+      const isResignedUser = session.role !== "super_admin" && (callerEmp as any)?.status === "Resigned";
+      const isEmployee = session.role === "employee" || isResignedUser;
 
       if (isEmployee) {
         if (!empId) {

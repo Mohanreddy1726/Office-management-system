@@ -124,7 +124,28 @@ export interface Store {
   addOnboardingTaskUpdate: (taskId: string, status: OnboardingTask["status"]) => void;
   addOnboardingTask: (t: Omit<OnboardingTask, "id">) => void;
   addJoiner: (j: Omit<Joiner, "id" | "checklistCompletion"> & { checklistCompletion?: number }) => void;
-  addResignation: (r: Omit<Resignation, "id" | "managerApproval" | "hrApproval" | "handoverDone" | "assetReturnDone" | "documentClearance" | "financeClearance" | "settlementDone" | "accountDeactivated" | "status"> & Partial<Resignation>) => void;
+  addResignation: (
+    r: Omit<
+      Resignation,
+      | "id"
+      | "managerApproval"
+      | "hrApproval"
+      | "handoverDone"
+      | "assetReturnDone"
+      | "documentClearance"
+      | "financeClearance"
+      | "settlementDone"
+      | "accountDeactivated"
+      | "status"
+    > &
+      Partial<Resignation>
+  ) => Promise<{ ok: boolean; error?: string; resignation?: Resignation }>;
+  decideResignation: (
+    id: string,
+    decision: "approve" | "reject",
+    reason?: string
+  ) => Promise<{ ok: boolean; error?: string; resignation?: Resignation; experienceLetterDocId?: string }>;
+  refreshResignations: () => Promise<void>;
   // admin
   addUser: (u: Omit<UserAccount, "id" | "lastActivity">) => void;
   updateUser: (id: string, patch: Partial<UserAccount>) => void;
@@ -298,6 +319,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           const origUserId = u.originalUserId || u.employeeId || u.userId;
           const origName = u.originalName || u.name;
           const currentUserId = u.employeeId || u.userId;
+          const empStatus = (resData.employee?.status || u.employeeStatus) as Session["employeeStatus"];
 
           setSession((prev) => {
             if (
@@ -307,6 +329,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               prev.name === u.name &&
               prev.email === u.email &&
               prev.branch === u.branch &&
+              prev.employeeStatus === empStatus &&
               prev.originalRole === origRole
             ) {
               return prev;
@@ -318,6 +341,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               email: u.email,
               employeeId: u.employeeId,
               branch: u.branch,
+              employeeStatus: empStatus,
               originalRole: origRole,
               originalUserId: origUserId,
               originalName: origName,
@@ -642,6 +666,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch {}
   }, [session]);
 
+  const syncResignationsAsync = useCallback(async () => {
+    if (!session) return;
+    try {
+      const res = await fetch("/api/resignations", {
+        cache: "no-store",
+        headers: actorHeaders(session),
+      });
+      if (!res.ok) return;
+      const resData = await res.json();
+      if (resData?.success && Array.isArray(resData.resignations)) {
+        setData((d) => ({ ...d, resignations: resData.resignations }));
+      }
+    } catch {}
+  }, [session, actorHeaders]);
+
   const syncEmployeesAsync = useCallback(async () => {
     if (!session) return;
     try {
@@ -890,6 +929,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       syncDocumentsAsync();
       syncHolidaysAsync();
       syncShiftsAsync();
+      syncResignationsAsync();
       if (isAdminOrHr) syncMail();
       if (isSuperAdmin) syncAuditLogs();
     };
@@ -902,7 +942,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [session, syncEmployeesAsync, syncAttendanceAsync, fetchMonthlyConfirmationsAsync, fetchLeavesAsync, fetchCompOffsAsync, syncNotificationsAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync, syncShiftsAsync]);
+  }, [session, syncEmployeesAsync, syncAttendanceAsync, fetchMonthlyConfirmationsAsync, fetchLeavesAsync, fetchCompOffsAsync, syncNotificationsAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync, syncShiftsAsync, syncResignationsAsync]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -2119,27 +2159,98 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }));
         audit({ user: session ? nameOf(data, session.userId) : "Demo", action: "Scheduled upcoming joiner", module: "Onboarding", record: j.name, outcome: "Success" });
       },
-      addResignation: (r) => {
-        setData((d) => ({
-          ...d,
-          resignations: [
-            {
-              id: `RES-${d.resignations.length + 1}`,
-              managerApproval: "Pending",
-              hrApproval: "Pending",
-              handoverDone: false,
-              assetReturnDone: false,
-              documentClearance: false,
-              financeClearance: false,
-              settlementDone: false,
-              accountDeactivated: false,
-              status: "In Notice",
-              ...r,
+      refreshResignations: syncResignationsAsync,
+      addResignation: async (r) => {
+        try {
+          const res = await fetch("/api/resignations", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...actorHeaders(session),
             },
-            ...d.resignations,
-          ],
-        }));
-        audit({ user: session ? nameOf(data, session.userId) : "Demo", action: "Submitted resignation request", module: "Onboarding", record: nameOf(data, r.employeeId), outcome: "Success" });
+            body: JSON.stringify(r),
+          });
+          const resData = await res.json().catch(() => null);
+          if (!res.ok || !resData?.success) {
+            return { ok: false, error: resData?.error || "Failed to submit resignation request." };
+          }
+          const created = resData.resignation as Resignation;
+          setData((d) => ({
+            ...d,
+            resignations: [created, ...d.resignations.filter((x) => x.id !== created.id)],
+            employees: d.employees.map((e) =>
+              e.id === created.employeeId ? { ...e, status: "On Notice" } : e
+            ),
+          }));
+          Promise.all([
+            syncResignationsAsync(),
+            syncEmployeesAsync(),
+            syncNotificationsAsync(),
+          ]).catch(() => {});
+          audit({
+            user: session ? nameOf(data, session.userId) : "Demo",
+            action: "Submitted resignation request",
+            module: "Onboarding",
+            record: nameOf(data, r.employeeId),
+            outcome: "Success",
+          });
+          return { ok: true, resignation: created };
+        } catch (err: any) {
+          return { ok: false, error: err?.message || "Failed to submit resignation request." };
+        }
+      },
+      decideResignation: async (id, decision, reason) => {
+        try {
+          const res = await fetch("/api/resignations", {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              ...actorHeaders(session),
+            },
+            body: JSON.stringify({
+              id,
+              action: decision === "approve" ? "approve_hr" : "reject_hr",
+              reason,
+            }),
+          });
+          const resData = await res.json().catch(() => null);
+          if (!res.ok || !resData?.success) {
+            return { ok: false, error: resData?.error || "Failed to process resignation decision." };
+          }
+          const updated = resData.resignation as Resignation;
+          setData((d) => ({
+            ...d,
+            resignations: d.resignations.map((x) => (x.id === updated.id ? updated : x)),
+            employees: d.employees.map((e) =>
+              e.id === updated.employeeId
+                ? { ...e, status: decision === "approve" ? "Resigned" : "Active" }
+                : e
+            ),
+          }));
+          await Promise.all([
+            syncResignationsAsync(),
+            syncEmployeesAsync(),
+            syncDocumentsAsync(),
+            syncNotificationsAsync(),
+          ]);
+          audit({
+            user: session ? nameOf(data, session.userId) : "HR Admin",
+            action:
+              decision === "approve"
+                ? "Approved resignation & issued HR-verified Experience Letter"
+                : "Rejected resignation request",
+            module: "Onboarding",
+            record: nameOf(data, updated.employeeId),
+            outcome: "Success",
+          });
+          return {
+            ok: true,
+            resignation: updated,
+            experienceLetterDocId: resData.experienceLetterDocId,
+          };
+        } catch (err: any) {
+          return { ok: false, error: err?.message || "Failed to process resignation decision." };
+        }
       },
       addUser: (u) => {
         setData((d) => ({ ...d, users: [...d.users, { ...u, id: `U-${d.users.length + 1}`, lastActivity: "—" }] }));
@@ -2160,7 +2271,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
     };
     return s;
-  }, [data, session, prefs, hydrated, attendanceSynced, pendingDocumentsCount, syncEmployeesAsync, syncAttendanceAsync, setAttendanceRecords, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync]);
+  }, [data, session, prefs, hydrated, attendanceSynced, pendingDocumentsCount, syncEmployeesAsync, syncAttendanceAsync, setAttendanceRecords, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync, syncResignationsAsync, syncNotificationsAsync, actorHeaders]);
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
 }
