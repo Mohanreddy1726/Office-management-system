@@ -1943,11 +1943,26 @@ function CorrectionCard({
   onApprove: (note?: string) => void;
   onReject: (note?: string) => void;
 }) {
-  const { data, session } = useStore();
+  const { data } = useStore();
   const emp = data.employees.find((e) => e.id === correction.employeeId);
   const canAct =
     (isManager && correction.status === "Awaiting Manager") ||
     (isAdmin && (correction.status === "Awaiting HR" || correction.status === "Awaiting Manager"));
+
+  const target =
+    correction.correctionTarget ||
+    (correction.requestedIn && correction.requestedOut
+      ? "both"
+      : correction.requestedIn
+      ? "checkIn"
+      : "checkOut");
+
+  const targetLabel =
+    target === "checkIn"
+      ? "Check-In Only"
+      : target === "checkOut"
+      ? "Check-Out Only"
+      : "Check-In & Check-Out";
 
   return (
     <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm dark:bg-card dark:border-border hover:shadow-md transition-shadow">
@@ -1957,7 +1972,7 @@ function CorrectionCard({
           <div>
             <p className="font-semibold text-foreground text-sm">{emp?.name || correction.employeeId}</p>
             <p className="text-xs text-muted-foreground">
-              {fmtDate(correction.date)} · Submitted {correction.submittedAt}
+              {fmtDate(correction.date)} · {targetLabel} · Submitted {correction.submittedAt}
             </p>
           </div>
         </div>
@@ -1971,16 +1986,30 @@ function CorrectionCard({
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs dark:bg-muted/20 dark:border-slate-800">
           <p className="text-[10px] font-semibold text-muted-foreground uppercase">Original Punch</p>
           <p className="mt-1 font-semibold text-foreground">
-            {correction.originalIn || "—"} → {correction.originalOut || "—"}
+            {target === "checkIn"
+              ? `In: ${correction.originalIn || "—"}`
+              : target === "checkOut"
+              ? `Out: ${correction.originalOut || "—"}`
+              : `${correction.originalIn || "—"} → ${correction.originalOut || "—"}`}
           </p>
         </div>
         <div className="rounded-xl border border-primary/30 bg-primary/5 p-2.5 text-xs">
           <p className="text-[10px] font-semibold text-primary uppercase">Requested Correction</p>
           <p className="mt-1 font-semibold text-primary">
-            {correction.requestedIn} → {correction.requestedOut}
+            {target === "checkIn"
+              ? `In: ${correction.requestedIn || "—"}`
+              : target === "checkOut"
+              ? `Out: ${correction.requestedOut || "—"}`
+              : `${correction.requestedIn || "—"} → ${correction.requestedOut || "—"}`}
           </p>
         </div>
       </div>
+
+      {correction.diffSummary && (
+        <div className="mb-3 rounded-xl border border-amber-500/25 bg-amber-500/8 px-3 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+          Difference: {correction.diffSummary}
+        </div>
+      )}
 
       {/* Reason Box */}
       <div className="rounded-xl bg-slate-50 p-3 text-xs text-foreground dark:bg-muted/30">
@@ -2208,6 +2237,26 @@ function ShiftsAndHolidaysView({
 /* =========================================================================================
  * COMPONENT: CorrectionDialog (Dialog for request correction)
  * ========================================================================================= */
+function formatMinsTo12hLabel(totalMins: number): string {
+  const h24 = Math.floor(totalMins / 60) % 24;
+  const m = totalMins % 60;
+  const period = h24 >= 12 ? "pm" : "am";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${period}`;
+}
+
+function formatDurationDelta(origMins: number | null, nextMins: number | null, kind: "Check-In" | "Check-Out"): string {
+  if (nextMins === null) return "—";
+  if (origMins === null) return `New ${kind} added`;
+  const diff = nextMins - origMins;
+  if (diff === 0) return "No change (0m)";
+  const abs = Math.abs(diff);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  const dur = h > 0 ? `${h}h ${m}m` : `${m}m`;
+  return diff > 0 ? `+${dur} later` : `-${dur} earlier`;
+}
+
 function CorrectionDialog({
   open,
   prefill,
@@ -2219,165 +2268,410 @@ function CorrectionDialog({
   onOpenChange: (v: boolean) => void;
   onSubmit: (c: Omit<AttendanceCorrection, "id" | "submittedAt" | "status">) => void;
 }) {
-  const { data, session } = useStore();
+  const { data } = useStore();
   const { isEmployee, uid, inScope } = useScope();
 
   const genShift =
     data.shifts.find((s) => s.id === "SH-GEN") ||
     data.shifts.find((s) => s.name.toLowerCase().includes("general")) ||
     data.shifts[0];
-  const defaultIn = genShift?.start || "10:00";
-  const defaultOut = genShift?.end || "18:30";
+  const defaultIn = toTimeInputValue(genShift?.start) || "10:00";
+  const defaultOut = toTimeInputValue(genShift?.end) || "18:30";
 
   const todayIso = getTodayIso();
+  const [step, setStep] = useState<"edit" | "review">("edit");
+  const [target, setTarget] = useState<"checkIn" | "checkOut" | "both">("checkIn");
   const [emp, setEmp] = useState(prefill?.empId || uid);
   const [date, setDate] = useState(prefill?.date || todayIso);
-  const [inT, setIn] = useState(prefill?.checkIn || defaultIn);
-  const [outT, setOut] = useState(prefill?.checkOut || defaultOut);
+  const [inT, setIn] = useState(defaultIn);
+  const [outT, setOut] = useState(defaultOut);
   const [workMode, setWorkMode] = useState<"Office" | "WFH" | "Client Site" | "Tour">("Office");
   const [corrType, setCorrType] = useState("Missed In / Out Punch");
   const [ticketRef, setTicketRef] = useState("");
   const [reason, setReason] = useState("");
 
-  // Sync when prefill or shift changes or dialog opens
   useEffect(() => {
-    if (prefill) {
-      if (prefill.empId) setEmp(prefill.empId);
-      if (prefill.date) setDate(prefill.date);
-      setIn(prefill.checkIn || defaultIn);
-      setOut(prefill.checkOut || defaultOut);
+    if (!open) return;
+    setStep("edit");
+    const targetEmp = prefill?.empId || uid;
+    const targetDate = prefill?.date || todayIso;
+    setEmp(targetEmp);
+    setDate(targetDate);
+    const existing = data.attendance.find((a) => a.employeeId === targetEmp && a.date === targetDate);
+    const inVal = toTimeInputValue(prefill?.checkIn || existing?.checkIn);
+    const outVal = toTimeInputValue(prefill?.checkOut || existing?.checkOut);
+    setIn(inVal || defaultIn);
+    setOut(outVal || defaultOut);
+    if (existing?.checkIn && !existing?.checkOut) {
+      setTarget("checkOut");
+    } else if (!existing?.checkIn && existing?.checkOut) {
+      setTarget("checkIn");
     } else {
-      setIn(defaultIn);
-      setOut(defaultOut);
+      setTarget("checkIn");
     }
-  }, [prefill, defaultIn, defaultOut, open]);
+    setReason("");
+    setTicketRef("");
+  }, [prefill, defaultIn, defaultOut, open, uid, todayIso, data.attendance]);
 
   const rec = data.attendance.find((a) => a.employeeId === emp && a.date === date);
-  const valid = reason.trim().length >= 4 && inT < outT;
+  const origInMins = rec?.checkIn ? parseTimeToMinutes(rec.checkIn) : null;
+  const origOutMins = rec?.checkOut ? parseTimeToMinutes(rec.checkOut) : null;
+
+  const newInMins = target === "checkIn" || target === "both" ? parseTimeToMinutes(inT) : origInMins;
+  const newOutMins = target === "checkOut" || target === "both" ? parseTimeToMinutes(outT) : origOutMins;
+
+  const orderError =
+    newInMins !== null && newOutMins !== null && newOutMins <= newInMins
+      ? target === "checkIn"
+        ? `Check-In must be before existing Check-Out (${rec?.checkOut})`
+        : target === "checkOut"
+        ? `Check-Out must be after existing Check-In (${rec?.checkIn})`
+        : "Check-Out must be after Check-In"
+      : undefined;
+
+  const targetTimeMissing =
+    ((target === "checkIn" || target === "both") && parseTimeToMinutes(inT) === null) ||
+    ((target === "checkOut" || target === "both") && parseTimeToMinutes(outT) === null);
+
+  const inDiff =
+    target === "checkIn" || target === "both"
+      ? formatDurationDelta(origInMins, parseTimeToMinutes(inT), "Check-In")
+      : null;
+  const outDiff =
+    target === "checkOut" || target === "both"
+      ? formatDurationDelta(origOutMins, parseTimeToMinutes(outT), "Check-Out")
+      : null;
+
+  const oldWorkedMins =
+    origInMins !== null && origOutMins !== null && origOutMins > origInMins ? origOutMins - origInMins : null;
+  const newWorkedMins =
+    newInMins !== null && newOutMins !== null && newOutMins > newInMins ? newOutMins - newInMins : null;
+  const workedDelta =
+    oldWorkedMins !== null && newWorkedMins !== null ? newWorkedMins - oldWorkedMins : null;
+
+  const diffParts: string[] = [];
+  if (inDiff) diffParts.push(`Check-In ${inDiff}`);
+  if (outDiff) diffParts.push(`Check-Out ${outDiff}`);
+  if (workedDelta !== null && workedDelta !== 0) {
+    diffParts.push(`Hours ${workedDelta > 0 ? `+${workedDelta}m` : `${workedDelta}m`}`);
+  }
+  const diffSummaryText = diffParts.join(" · ");
+
+  const formatHrsLabel = (m: number | null) =>
+    m === null ? "—" : `${Math.floor(m / 60)}h ${m % 60}m`;
+
+  const canProceedToReview = reason.trim().length >= 4 && !orderError && !targetTimeMissing;
+  const empName = data.employees.find((e) => e.id === emp)?.name || emp;
+
+  const submitPayload: Omit<AttendanceCorrection, "id" | "submittedAt" | "status"> = {
+    employeeId: emp,
+    date,
+    correctionTarget: target,
+    originalIn: rec?.checkIn,
+    originalOut: rec?.checkOut,
+    requestedIn:
+      target === "checkIn" || target === "both"
+        ? formatMinsTo12hLabel(parseTimeToMinutes(inT)!)
+        : undefined,
+    requestedOut:
+      target === "checkOut" || target === "both"
+        ? formatMinsTo12hLabel(parseTimeToMinutes(outT)!)
+        : undefined,
+    diffSummary: diffSummaryText || undefined,
+    reason: `${corrType} (${workMode}): ${reason.trim()}${ticketRef ? ` [Ref: ${ticketRef}]` : ""}`,
+    correctionType: corrType,
+    workMode,
+    ticketRef: ticketRef || undefined,
+    submittedBy: uid,
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg rounded-2xl p-6">
+      <DialogContent className="max-w-lg rounded-2xl p-6 max-h-[92vh] overflow-y-auto">
         <DialogHeader>
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Clock className="h-5 w-5" />
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <Clock className="h-5 w-5" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-bold">
+                  {step === "edit" ? "Request Attendance Correction" : "Review Attendance Correction"}
+                </DialogTitle>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {step === "edit"
+                    ? "Choose Check-In or Check-Out first, enter corrected time, and inspect the difference."
+                    : "Verify original vs corrected timings and difference before submitting for approval."}
+                </p>
+              </div>
             </div>
-            <div>
-              <DialogTitle className="text-base font-bold">Request Attendance Correction</DialogTitle>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Adjust punch timings with work mode, exception justification, and audit verification.
-              </p>
-            </div>
+            <span className="rounded-full bg-muted px-2.5 py-0.5 text-[10px] font-bold uppercase text-muted-foreground">
+              Step {step === "edit" ? "1" : "2"} of 2
+            </span>
           </div>
         </DialogHeader>
 
-        <div className="grid grid-cols-2 gap-3 py-2 text-xs">
-          {!isEmployee && (
+        {step === "edit" ? (
+          <div className="grid grid-cols-2 gap-3 py-2 text-xs">
+            {!isEmployee && (
+              <div className="col-span-2">
+                <Field label="Employee" hint="Submitting correction for staff member">
+                  <Sel
+                    value={emp}
+                    onChange={setEmp}
+                    options={data.employees
+                      .filter((e) => inScope(e.id))
+                      .map((e) => ({ value: e.id, label: `${e.name} (${e.id}) · ${e.department}` }))}
+                  />
+                </Field>
+              </div>
+            )}
+
             <div className="col-span-2">
-              <Field label="Employee" hint="Submitting correction for staff member">
-                <Sel
-                  value={emp}
-                  onChange={setEmp}
-                  options={data.employees.filter((e) => inScope(e.id)).map((e) => ({ value: e.id, label: `${e.name} (${e.id}) · ${e.department}` }))}
+              <Field
+                label="Date"
+                hint={
+                  rec
+                    ? `Existing punch: Check-In ${rec.checkIn ?? "—"} · Check-Out ${rec.checkOut ?? "—"} (${rec.status})`
+                    : "No existing punch recorded on this day"
+                }
+              >
+                <Input
+                  type="date"
+                  value={date}
+                  max={todayIso}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setDate(nextDate);
+                    const nextRec = data.attendance.find((a) => a.employeeId === emp && a.date === nextDate);
+                    setIn(toTimeInputValue(nextRec?.checkIn) || defaultIn);
+                    setOut(toTimeInputValue(nextRec?.checkOut) || defaultOut);
+                  }}
+                  className="h-9"
                 />
               </Field>
             </div>
-          )}
 
-          <div className="col-span-2">
-            <Field
-              label="Date"
-              hint={
-                rec
-                  ? `Existing punch: ${rec.checkIn ?? "—"} to ${rec.checkOut ?? "—"} (${rec.status})`
-                  : "No existing punch on this day"
-              }
-            >
-              <Input type="date" value={date} max={todayIso} onChange={(e) => setDate(e.target.value)} className="h-9" />
-            </Field>
-          </div>
+            {/* STEP 1: Choose Check-In or Check-Out first */}
+            <div className="col-span-2 space-y-1.5">
+              <label className="text-xs font-semibold text-foreground block">
+                1. Which Punch Needs Correction?
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: "checkIn" as const, label: "Check-In Only", sub: rec?.checkIn ? `Was ${rec.checkIn}` : "Missing" },
+                  { id: "checkOut" as const, label: "Check-Out Only", sub: rec?.checkOut ? `Was ${rec.checkOut}` : "Missing" },
+                  { id: "both" as const, label: "Both In & Out", sub: "Full day edit" },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTarget(opt.id)}
+                    className={cn(
+                      "rounded-xl border px-2.5 py-2 text-left transition-all",
+                      target === opt.id
+                        ? "border-primary bg-primary/10 text-primary shadow-xs"
+                        : "border-border bg-muted/20 text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                    )}
+                  >
+                    <p className="text-xs font-bold">{opt.label}</p>
+                    <p className="text-[10px] opacity-80 truncate">{opt.sub}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
 
-          <Field label="Correct Check-in Time">
-            <Input type="time" value={inT} onChange={(e) => setIn(e.target.value)} className="h-9" />
-          </Field>
+            {/* STEP 2: Enter Correction Time */}
+            {(target === "checkIn" || target === "both") && (
+              <div className={target === "both" ? "col-span-1" : "col-span-2"}>
+                <Field label="2. Corrected Check-In Time" error={target === "checkIn" ? orderError : undefined}>
+                  <Input type="time" value={inT} onChange={(e) => setIn(e.target.value)} className="h-9 font-mono" />
+                </Field>
+              </div>
+            )}
 
-          <Field label="Correct Check-out Time" error={inT >= outT ? "Must be after check-in" : undefined}>
-            <Input type="time" value={outT} onChange={(e) => setOut(e.target.value)} className="h-9" />
-          </Field>
+            {(target === "checkOut" || target === "both") && (
+              <div className={target === "both" ? "col-span-1" : "col-span-2"}>
+                <Field label="2. Corrected Check-Out Time" error={orderError}>
+                  <Input type="time" value={outT} onChange={(e) => setOut(e.target.value)} className="h-9 font-mono" />
+                </Field>
+              </div>
+            )}
 
-          <Field label="Work Location Mode">
-            <Sel
-              value={workMode}
-              onChange={(v) => setWorkMode(v as "Office" | "WFH" | "Client Site" | "Tour")}
-              options={["Office", "WFH", "Client Site", "Tour"]}
-            />
-          </Field>
+            {/* STEP 3: Live Difference Preview */}
+            <div className="col-span-2 rounded-xl border border-primary/25 bg-primary/5 p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-primary">
+                  Time Difference Preview
+                </span>
+                {newWorkedMins !== null && (
+                  <span className="text-[11px] font-semibold text-foreground">
+                    Worked: {formatHrsLabel(oldWorkedMins)} → {formatHrsLabel(newWorkedMins)}
+                  </span>
+                )}
+              </div>
 
-          <Field label="Adjustment Classification">
-            <Sel
-              value={corrType}
-              onChange={setCorrType}
-              options={[
-                "Missed In / Out Punch",
-                "Biometric Scanner Error",
-                "Client Site Visit",
-                "Official Outstation Tour",
-                "Late Arrival (Traffic / Emergency)",
-                "Early Departure Approval",
-              ]}
-            />
-          </Field>
+              {(target === "checkIn" || target === "both") && (
+                <div className="flex items-center justify-between text-xs rounded-lg bg-background/80 px-2.5 py-1.5 border border-border/60">
+                  <span className="text-muted-foreground">
+                    Check-In: <strong className="text-foreground">{rec?.checkIn || "Missing"}</strong> →{" "}
+                    <strong className="text-primary">
+                      {parseTimeToMinutes(inT) !== null ? formatMinsTo12hLabel(parseTimeToMinutes(inT)!) : "—"}
+                    </strong>
+                  </span>
+                  <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                    {inDiff}
+                  </span>
+                </div>
+              )}
 
-          <div className="col-span-2">
-            <Field label="Reference Ticket / Pre-approval Code (optional)" hint="e.g. IT Helpdesk ID or client meeting invitation">
-              <Input
-                value={ticketRef}
-                onChange={(e) => setTicketRef(e.target.value)}
-                placeholder="e.g. TICKET-9821 or Manager Slack Approval"
-                className="h-9"
+              {(target === "checkOut" || target === "both") && (
+                <div className="flex items-center justify-between text-xs rounded-lg bg-background/80 px-2.5 py-1.5 border border-border/60">
+                  <span className="text-muted-foreground">
+                    Check-Out: <strong className="text-foreground">{rec?.checkOut || "Missing"}</strong> →{" "}
+                    <strong className="text-primary">
+                      {parseTimeToMinutes(outT) !== null ? formatMinsTo12hLabel(parseTimeToMinutes(outT)!) : "—"}
+                    </strong>
+                  </span>
+                  <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                    {outDiff}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <Field label="Work Location Mode">
+              <Sel
+                value={workMode}
+                onChange={(v) => setWorkMode(v as "Office" | "WFH" | "Client Site" | "Tour")}
+                options={["Office", "WFH", "Client Site", "Tour"]}
               />
             </Field>
-          </div>
 
-          <div className="col-span-2">
-            <Field label="Reason for Correction" required hint="Provide detailed explanation for supervisor review">
-              <Textarea
-                rows={2}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Describe why punch adjustment is necessary..."
+            <Field label="Adjustment Classification">
+              <Sel
+                value={corrType}
+                onChange={setCorrType}
+                options={[
+                  "Missed In / Out Punch",
+                  "Biometric Scanner Error",
+                  "Client Site Visit",
+                  "Official Outstation Tour",
+                  "Late Arrival (Traffic / Emergency)",
+                  "Early Departure Approval",
+                ]}
               />
             </Field>
+
+            <div className="col-span-2">
+              <Field label="Reference Ticket / Pre-approval Code (optional)" hint="e.g. IT Helpdesk ID or client meeting invitation">
+                <Input
+                  value={ticketRef}
+                  onChange={(e) => setTicketRef(e.target.value)}
+                  placeholder="e.g. TICKET-9821 or Manager Slack Approval"
+                  className="h-9"
+                />
+              </Field>
+            </div>
+
+            <div className="col-span-2">
+              <Field label="Reason for Correction" required hint="Provide detailed explanation for supervisor review">
+                <Textarea
+                  rows={2}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Describe why punch adjustment is necessary..."
+                />
+              </Field>
+            </div>
           </div>
-        </div>
+        ) : (
+          /* STEP 2: Review Screen before Submit */
+          <div className="space-y-3 py-2 text-xs">
+            <div className="rounded-xl border border-border bg-muted/25 p-3.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-sm text-foreground">{empName}</span>
+                <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
+                  {target === "checkIn" ? "Check-In Only" : target === "checkOut" ? "Check-Out Only" : "Both In & Out"}
+                </span>
+              </div>
+              <p className="text-muted-foreground">
+                Date: <strong className="text-foreground">{fmtDate(date)}</strong> · {workMode} · {corrType}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-primary/25 bg-primary/5 p-3.5 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-primary">
+                Correction Diff Summary
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-lg border border-border bg-background p-2.5">
+                  <p className="text-[10px] font-semibold uppercase text-muted-foreground">Before (Original)</p>
+                  <p className="mt-1 font-semibold text-foreground">
+                    In: {rec?.checkIn || "—"}
+                  </p>
+                  <p className="font-semibold text-foreground">
+                    Out: {rec?.checkOut || "—"}
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted-foreground">Hours: {formatHrsLabel(oldWorkedMins)}</p>
+                </div>
+                <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-2.5">
+                  <p className="text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">After (Corrected)</p>
+                  <p className="mt-1 font-semibold text-foreground">
+                    In: {newInMins !== null ? formatMinsTo12hLabel(newInMins) : "—"}
+                  </p>
+                  <p className="font-semibold text-foreground">
+                    Out: {newOutMins !== null ? formatMinsTo12hLabel(newOutMins) : "—"}
+                  </p>
+                  <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                    Hours: {formatHrsLabel(newWorkedMins)}
+                  </p>
+                </div>
+              </div>
+              {diffSummaryText && (
+                <p className="rounded-lg bg-background/90 border border-border px-2.5 py-1.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  Change: {diffSummaryText}
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-1">
+              <p className="text-[10px] font-semibold uppercase text-muted-foreground">Stated Reason</p>
+              <p className="text-foreground">{reason.trim()}</p>
+              {ticketRef && <p className="text-[11px] text-muted-foreground">Reference: {ticketRef}</p>}
+            </div>
+          </div>
+        )}
 
         <DialogFooter className="gap-2 pt-2 border-t border-border">
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} className="text-xs">
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            disabled={!valid}
-            onClick={() =>
-              onSubmit({
-                employeeId: emp,
-                date,
-                originalIn: rec?.checkIn,
-                originalOut: rec?.checkOut,
-                requestedIn: inT,
-                requestedOut: outT,
-                reason: `${corrType} (${workMode}): ${reason}${ticketRef ? ` [Ref: ${ticketRef}]` : ""}`,
-                correctionType: corrType,
-                workMode,
-                ticketRef: ticketRef || undefined,
-                submittedBy: uid,
-              })
-            }
-            className="text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold"
-          >
-            Submit for Review
-          </Button>
+          {step === "edit" ? (
+            <>
+              <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} className="text-xs">
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={!canProceedToReview}
+                onClick={() => setStep("review")}
+                className="text-xs bg-primary hover:bg-primary/90 text-primary-foreground font-semibold gap-1"
+              >
+                Review Correction <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="outline" size="sm" onClick={() => setStep("edit")} className="text-xs gap-1">
+                <ChevronLeft className="h-3.5 w-3.5" /> Back to Edit
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => onSubmit(submitPayload)}
+                className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1"
+              >
+                <Check className="h-3.5 w-3.5" /> Confirm & Submit for Review
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

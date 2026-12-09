@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db";
-import { Attendance } from "@/models/Attendance";
+import { Attendance, AttendanceCorrectionModel } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
 import { AuditLog } from "@/models/AuditLog";
 import { resolveRequestActor } from "@/lib/auth";
@@ -68,10 +69,36 @@ export async function GET(req: NextRequest) {
       if (isEmployee) {
         query.employeeId = actor.employeeId;
       }
-      const rawRecords = await Attendance.find(query).sort({ date: -1, checkIn: 1 }).lean();
+      const corrQuery: any = {};
+      if (isEmployee) {
+        corrQuery.employeeId = actor.employeeId;
+      }
+      const [rawRecords, rawCorrections] = await Promise.all([
+        Attendance.find(query).sort({ date: -1, checkIn: 1 }).lean(),
+        AttendanceCorrectionModel.find(corrQuery).sort({ createdAt: -1 }).lean(),
+      ]);
       const records = rawRecords.map(formatAttendanceRecord);
+      const corrections = rawCorrections.map((c: any) => ({
+        id: c._id.toString(),
+        employeeId: c.employeeId,
+        date: c.date,
+        correctionTarget: c.correctionTarget || "both",
+        originalIn: c.originalIn || undefined,
+        originalOut: c.originalOut || undefined,
+        requestedIn: c.requestedIn || undefined,
+        requestedOut: c.requestedOut || undefined,
+        diffSummary: c.diffSummary || undefined,
+        reason: c.reason,
+        correctionType: c.correctionType,
+        workMode: c.workMode,
+        ticketRef: c.ticketRef,
+        submittedBy: c.submittedBy,
+        submittedAt: c.submittedAt,
+        status: c.status,
+        decisionNote: c.decisionNote,
+      }));
       return NextResponse.json(
-        { success: true, records, date },
+        { success: true, records, corrections, date },
         { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
       );
     } else {
@@ -405,6 +432,224 @@ export async function POST(req: NextRequest) {
         else store.attendances.unshift(rec);
         return NextResponse.json({ success: true, record: rec });
       }
+    }
+
+    if (action === "request_correction") {
+      const targetEmpId = String(body.employeeId || actor?.employeeId || actor?.userId || "").trim();
+      const targetDate = String(body.date || "").trim();
+      const target: "checkIn" | "checkOut" | "both" =
+        body.correctionTarget === "checkIn" || body.correctionTarget === "checkOut" || body.correctionTarget === "both"
+          ? body.correctionTarget
+          : "both";
+      const reasonText = String(body.reason || "").trim();
+
+      if (!targetEmpId || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+        return NextResponse.json({ error: "Valid employeeId and YYYY-MM-DD date are required." }, { status: 400 });
+      }
+      if (reasonText.length < 4) {
+        return NextResponse.json({ error: "Reason for correction is required." }, { status: 400 });
+      }
+
+      const rawIn = target === "checkIn" || target === "both" ? body.requestedIn : undefined;
+      const rawOut = target === "checkOut" || target === "both" ? body.requestedOut : undefined;
+      const reqInMins = rawIn ? parseTimeToMinutes(String(rawIn)) : null;
+      const reqOutMins = rawOut ? parseTimeToMinutes(String(rawOut)) : null;
+
+      if ((target === "checkIn" || target === "both") && reqInMins === null) {
+        return NextResponse.json({ error: "Valid Check-In correction time is required." }, { status: 400 });
+      }
+      if ((target === "checkOut" || target === "both") && reqOutMins === null) {
+        return NextResponse.json({ error: "Valid Check-Out correction time is required." }, { status: 400 });
+      }
+
+      const conn = await connectToDatabase();
+      if (!conn) {
+        return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
+      }
+
+      const [emp, existing] = await Promise.all([
+        Employee.findOne({ employeeId: targetEmpId }).lean(),
+        Attendance.findOne({ employeeId: targetEmpId, date: targetDate }).lean(),
+      ]);
+
+      const origInMins = existing?.checkIn ? parseTimeToMinutes(existing.checkIn) : null;
+      const origOutMins = existing?.checkOut ? parseTimeToMinutes(existing.checkOut) : null;
+      const effectiveInMins = reqInMins !== null ? reqInMins : origInMins;
+      const effectiveOutMins = reqOutMins !== null ? reqOutMins : origOutMins;
+
+      if (effectiveInMins !== null && effectiveOutMins !== null && effectiveOutMins <= effectiveInMins) {
+        return NextResponse.json(
+          { error: "Check-Out time must be strictly after Check-In time." },
+          { status: 400 }
+        );
+      }
+
+      const formattedReqIn = reqInMins !== null ? formatMinsTo12h(reqInMins) : undefined;
+      const formattedReqOut = reqOutMins !== null ? formatMinsTo12h(reqOutMins) : undefined;
+      const nowStamp = new Date().toISOString().slice(0, 16).replace("T", " ");
+
+      const doc = await AttendanceCorrectionModel.create({
+        employeeId: targetEmpId,
+        employeeName: emp?.name || actor?.name || targetEmpId,
+        date: targetDate,
+        correctionTarget: target,
+        originalIn: body.originalIn || existing?.checkIn || undefined,
+        originalOut: body.originalOut || existing?.checkOut || undefined,
+        requestedIn: formattedReqIn,
+        requestedOut: formattedReqOut,
+        diffSummary: typeof body.diffSummary === "string" ? body.diffSummary.trim() : undefined,
+        reason: reasonText,
+        correctionType: body.correctionType,
+        workMode: body.workMode || "Office",
+        ticketRef: body.ticketRef,
+        submittedBy: actor?.employeeId || actor?.userId || targetEmpId,
+        submittedAt: nowStamp,
+        status: "Awaiting Manager",
+      });
+
+      await AuditLog.create({
+        auditId: `AUD-${Date.now()}`,
+        user: actor?.name || emp?.name || "Employee",
+        userId: actor?.employeeId || actor?.userId || targetEmpId,
+        role: role || "employee",
+        action: "Requested Attendance Correction",
+        module: "Attendance",
+        record: `${emp?.name || targetEmpId} (${targetDate}) · ${target}`,
+        outcome: "Success",
+        details: body.diffSummary || `${formattedReqIn || existing?.checkIn || "—"} → ${formattedReqOut || existing?.checkOut || "—"}`,
+      }).catch(() => {});
+
+      return NextResponse.json({
+        success: true,
+        correction: {
+          id: doc._id.toString(),
+          employeeId: doc.employeeId,
+          date: doc.date,
+          correctionTarget: doc.correctionTarget,
+          originalIn: doc.originalIn,
+          originalOut: doc.originalOut,
+          requestedIn: doc.requestedIn,
+          requestedOut: doc.requestedOut,
+          diffSummary: doc.diffSummary,
+          reason: doc.reason,
+          correctionType: doc.correctionType,
+          workMode: doc.workMode,
+          ticketRef: doc.ticketRef,
+          submittedBy: doc.submittedBy,
+          submittedAt: doc.submittedAt,
+          status: doc.status,
+        },
+      });
+    }
+
+    if (action === "decide_correction") {
+      if (!role || !["manager", "hr_admin", "super_admin"].includes(role)) {
+        return NextResponse.json(
+          { error: "Forbidden. Only Manager, HR Admin, or Super Admin can review corrections." },
+          { status: 403 }
+        );
+      }
+
+      const corrId = String(body.correctionId || body.id || "").trim();
+      const decision: "Approved" | "Rejected" | "Clarification" =
+        body.decision === "Rejected" ? "Rejected" : body.decision === "Clarification" ? "Clarification" : "Approved";
+      const note = String(body.note || body.decisionNote || "").trim();
+
+      if (!corrId || !mongoose.Types.ObjectId.isValid(corrId)) {
+        return NextResponse.json({ error: "Valid correction ID is required." }, { status: 400 });
+      }
+
+      const conn = await connectToDatabase();
+      if (!conn) {
+        return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
+      }
+
+      const corrDoc = await AttendanceCorrectionModel.findById(corrId);
+      if (!corrDoc) {
+        return NextResponse.json({ error: "Correction request not found." }, { status: 404 });
+      }
+
+      corrDoc.status = decision;
+      if (note) corrDoc.decisionNote = note;
+      corrDoc.reviewedBy = actor?.name || role;
+      corrDoc.reviewedAt = new Date();
+      await corrDoc.save();
+
+      if (decision === "Approved") {
+        const [emp, existing] = await Promise.all([
+          Employee.findOne({ employeeId: corrDoc.employeeId }).lean(),
+          Attendance.findOne({ employeeId: corrDoc.employeeId, date: corrDoc.date }),
+        ]);
+
+        const origInMins = existing?.checkIn ? parseTimeToMinutes(existing.checkIn) : null;
+        const origOutMins = existing?.checkOut ? parseTimeToMinutes(existing.checkOut) : null;
+        const reqInMins =
+          (corrDoc.correctionTarget === "checkIn" || corrDoc.correctionTarget === "both") && corrDoc.requestedIn
+            ? parseTimeToMinutes(corrDoc.requestedIn)
+            : null;
+        const reqOutMins =
+          (corrDoc.correctionTarget === "checkOut" || corrDoc.correctionTarget === "both") && corrDoc.requestedOut
+            ? parseTimeToMinutes(corrDoc.requestedOut)
+            : null;
+
+        const finalInMins = reqInMins !== null ? reqInMins : origInMins;
+        const finalOutMins = reqOutMins !== null ? reqOutMins : origOutMins;
+        const finalCheckIn = finalInMins !== null ? formatMinsTo12h(finalInMins) : undefined;
+        const finalCheckOut = finalOutMins !== null ? formatMinsTo12h(finalOutMins) : undefined;
+        const totalHours =
+          finalInMins !== null && finalOutMins !== null && finalOutMins > finalInMins
+            ? Math.round(((finalOutMins - finalInMins) / 60) * 10) / 10
+            : existing?.totalHours || 0;
+
+        let computedStatus: "Present" | "Late" | "Half-day" = "Present";
+        let exception = "";
+        if (finalCheckIn && finalCheckOut) {
+          const cls = classifyLoginTime(finalCheckIn);
+          computedStatus = cls.status === "Half Day" ? "Half-day" : cls.status;
+          if (totalHours > 0 && totalHours < 4.5) computedStatus = "Half-day";
+        } else if (finalCheckOut && !finalCheckIn) {
+          computedStatus = "Half-day";
+          exception = "Missed Check-In";
+        } else if (finalCheckIn && !finalCheckOut) {
+          const cls = classifyLoginTime(finalCheckIn);
+          computedStatus = cls.status === "Half Day" ? "Half-day" : cls.status;
+          const todayIst = getISTDateComponents(new Date()).dateStr;
+          exception = corrDoc.date < todayIst ? "Missed Check-Out" : "";
+        }
+
+        await Attendance.findOneAndUpdate(
+          { employeeId: corrDoc.employeeId, date: corrDoc.date },
+          {
+            $set: {
+              employeeId: corrDoc.employeeId,
+              employeeName: emp?.name || corrDoc.employeeName || "Employee",
+              department: emp?.department || "Operations",
+              branch: emp?.branch || "Headquarters",
+              date: corrDoc.date,
+              checkIn: finalCheckIn,
+              checkOut: finalCheckOut,
+              totalHours,
+              status: computedStatus,
+              exception: exception || undefined,
+              source: existing?.source || "Biometric",
+              confirmation: "Confirmed",
+              deviceUsed: existing?.deviceUsed || `Correction Approved (${actor?.name || role})`,
+            },
+          },
+          { upsert: true, new: true }
+        );
+      }
+
+      const rawRecords = await Attendance.find({}).sort({ date: -1, checkIn: 1 }).lean();
+      return NextResponse.json({
+        success: true,
+        correction: {
+          id: corrDoc._id.toString(),
+          status: corrDoc.status,
+          decisionNote: corrDoc.decisionNote,
+        },
+        records: rawRecords.map(formatAttendanceRecord),
+      });
     }
 
     return NextResponse.json({ error: "Invalid action" }, { status: 400 });

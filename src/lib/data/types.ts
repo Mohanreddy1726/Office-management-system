@@ -114,10 +114,12 @@ export interface AttendanceCorrection {
   id: string;
   employeeId: string;
   date: string;
+  correctionTarget?: "checkIn" | "checkOut" | "both";
   originalIn?: string;
   originalOut?: string;
-  requestedIn: string;
-  requestedOut: string;
+  requestedIn?: string;
+  requestedOut?: string;
+  diffSummary?: string;
   reason: string;
   correctionType?: string;
   workMode?: "Office" | "WFH" | "Client Site" | "Tour";

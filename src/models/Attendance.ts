@@ -153,3 +153,68 @@ export const MonthlyAttendanceConfirmation: Model<IMonthlyAttendanceConfirmation
     "MonthlyAttendanceConfirmation",
     MonthlyAttendanceConfirmationSchema
   );
+
+export interface IAttendanceCorrectionDoc extends Document {
+  employeeId: string;
+  employeeName?: string;
+  date: string;
+  correctionTarget: "checkIn" | "checkOut" | "both";
+  originalIn?: string;
+  originalOut?: string;
+  requestedIn?: string;
+  requestedOut?: string;
+  diffSummary?: string;
+  reason: string;
+  correctionType?: string;
+  workMode?: "Office" | "WFH" | "Client Site" | "Tour";
+  ticketRef?: string;
+  submittedBy: string;
+  submittedAt: string;
+  status: "Awaiting Manager" | "Awaiting HR" | "Approved" | "Rejected" | "Clarification";
+  decisionNote?: string;
+  reviewedBy?: string;
+  reviewedAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const AttendanceCorrectionDocSchema = new Schema<IAttendanceCorrectionDoc>(
+  {
+    employeeId: { type: String, required: true, index: true },
+    employeeName: { type: String },
+    date: { type: String, required: true, index: true },
+    correctionTarget: {
+      type: String,
+      enum: ["checkIn", "checkOut", "both"],
+      default: "checkIn",
+    },
+    originalIn: { type: String },
+    originalOut: { type: String },
+    requestedIn: { type: String },
+    requestedOut: { type: String },
+    diffSummary: { type: String },
+    reason: { type: String, required: true },
+    correctionType: { type: String },
+    workMode: { type: String, enum: ["Office", "WFH", "Client Site", "Tour"], default: "Office" },
+    ticketRef: { type: String },
+    submittedBy: { type: String, required: true },
+    submittedAt: { type: String, required: true },
+    status: {
+      type: String,
+      enum: ["Awaiting Manager", "Awaiting HR", "Approved", "Rejected", "Clarification"],
+      default: "Awaiting Manager",
+      index: true,
+    },
+    decisionNote: { type: String },
+    reviewedBy: { type: String },
+    reviewedAt: { type: Date },
+  },
+  { timestamps: true }
+);
+
+export const AttendanceCorrectionModel: Model<IAttendanceCorrectionDoc> =
+  mongoose.models.AttendanceCorrectionModel ||
+  mongoose.model<IAttendanceCorrectionDoc>(
+    "AttendanceCorrectionModel",
+    AttendanceCorrectionDocSchema
+  );

@@ -740,7 +740,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!res.ok) return;
       const resData = await res.json();
       if (resData?.success && Array.isArray(resData.records)) {
-        setData((d) => ({ ...d, attendance: resData.records }));
+        setData((d) => ({
+          ...d,
+          attendance: resData.records,
+          ...(Array.isArray(resData.corrections) ? { corrections: resData.corrections } : {}),
+        }));
       }
     } catch {
       // keep existing cached attendance
@@ -1116,16 +1120,85 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
       },
       addCorrection: (c) => {
+        const tempId = `COR-${Date.now()}`;
         setData((d) => ({
           ...d,
-          corrections: [{ ...c, id: `COR-${d.corrections.length + 1}`, submittedAt: stamp(), status: "Awaiting Manager" }, ...d.corrections],
+          corrections: [
+            { ...c, id: tempId, submittedAt: stamp(), status: "Awaiting Manager" },
+            ...d.corrections,
+          ],
         }));
-        audit({ user: session ? nameOf(data, session.userId) : "Demo", action: "Submitted attendance correction", module: "Attendance", record: `${nameOf(data, c.employeeId)} ${c.date}`, outcome: "Success" });
+        audit({
+          user: session ? nameOf(data, session.userId) : "Demo",
+          action: "Submitted attendance correction",
+          module: "Attendance",
+          record: `${nameOf(data, c.employeeId)} ${c.date}`,
+          outcome: "Success",
+        });
+
+        fetch("/api/attendance", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...actorHeaders(session),
+          },
+          body: JSON.stringify({
+            action: "request_correction",
+            ...c,
+          }),
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((resData) => {
+            if (resData?.success && resData.correction?.id) {
+              setData((d) => ({
+                ...d,
+                corrections: d.corrections.map((item) =>
+                  item.id === tempId ? resData.correction : item
+                ),
+              }));
+            }
+            syncAttendanceAsync();
+          })
+          .catch(() => {});
       },
       decideCorrection: (id, decision, note) => {
-        setData((d) => ({ ...d, corrections: d.corrections.map((c) => (c.id === id ? { ...c, status: decision, decisionNote: note } : c)) }));
+        setData((d) => ({
+          ...d,
+          corrections: d.corrections.map((c) =>
+            c.id === id ? { ...c, status: decision, decisionNote: note } : c
+          ),
+        }));
         const c = data.corrections.find((x) => x.id === id);
-        audit({ user: session ? nameOf(data, session.userId) : "Demo", action: `Correction ${decision.toLowerCase()}`, module: "Attendance", record: c ? `${nameOf(data, c.employeeId)} ${c.date}` : id, outcome: "Success", reason: note || undefined });
+        audit({
+          user: session ? nameOf(data, session.userId) : "Demo",
+          action: `Correction ${decision.toLowerCase()}`,
+          module: "Attendance",
+          record: c ? `${nameOf(data, c.employeeId)} ${c.date}` : id,
+          outcome: "Success",
+          reason: note || undefined,
+        });
+
+        fetch("/api/attendance", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...actorHeaders(session),
+          },
+          body: JSON.stringify({
+            action: "decide_correction",
+            correctionId: id,
+            decision,
+            note,
+          }),
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((resData) => {
+            if (resData?.success && Array.isArray(resData.records)) {
+              setData((d) => ({ ...d, attendance: resData.records }));
+            }
+            syncAttendanceAsync();
+          })
+          .catch(() => {});
       },
       confirmAttendance: (recordId) => {
         setData((d) => ({ ...d, attendance: d.attendance.map((r) => (r.id === recordId ? { ...r, confirmation: "Awaiting Manager" } : r)) }));
