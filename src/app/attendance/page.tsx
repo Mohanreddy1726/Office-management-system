@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useEffect, useCallback } from "react";
+import { useMemo, useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useStore } from "@/lib/data/store";
 import { PageHeader, KpiCard, StatusBadge, TabsShell, Field, ConfirmDialog, EmployeeAvatar } from "@/components/shared";
@@ -2278,10 +2278,18 @@ function CorrectionDialog({
   const defaultIn = toTimeInputValue(genShift?.start) || "10:00";
   const defaultOut = toTimeInputValue(genShift?.end) || "18:30";
 
-  const todayIso = getTodayIso();
+  const todayIso = useMemo(() => getTodayIso(), []);
+  const eligibleEmployees = useMemo(
+    () =>
+      data.employees.filter(
+        (e) => Boolean(e.id) && e.status !== "Inactive" && e.status !== "Resigned" && inScope(e.id)
+      ),
+    [data.employees, inScope]
+  );
+
   const [step, setStep] = useState<"edit" | "review">("edit");
   const [target, setTarget] = useState<"checkIn" | "checkOut" | "both">("checkIn");
-  const [emp, setEmp] = useState(prefill?.empId || uid);
+  const [emp, setEmp] = useState(prefill?.empId || "");
   const [date, setDate] = useState(prefill?.date || todayIso);
   const [inT, setIn] = useState(defaultIn);
   const [outT, setOut] = useState(defaultOut);
@@ -2289,29 +2297,61 @@ function CorrectionDialog({
   const [corrType, setCorrType] = useState("Missed In / Out Punch");
   const [ticketRef, setTicketRef] = useState("");
   const [reason, setReason] = useState("");
+  const wasOpenRef = useRef(false);
 
+  const applySelectionDefaults = useCallback(
+    (targetEmp: string, targetDate: string, overrideIn?: string, overrideOut?: string) => {
+      const existing = data.attendance.find((a) => a.employeeId === targetEmp && a.date === targetDate);
+      const inVal = toTimeInputValue(overrideIn || existing?.checkIn);
+      const outVal = toTimeInputValue(overrideOut || existing?.checkOut);
+      setIn(inVal || defaultIn);
+      setOut(outVal || defaultOut);
+      if (existing?.checkIn && !existing?.checkOut) {
+        setTarget("checkOut");
+      } else {
+        setTarget("checkIn");
+      }
+    },
+    [data.attendance, defaultIn, defaultOut]
+  );
+
+  // Initialize only on false -> true transition of `open` so user edits to employee/time never snap back.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
     setStep("edit");
-    const targetEmp = prefill?.empId || uid;
+    const targetEmp =
+      prefill?.empId ||
+      (isEmployee ? uid : eligibleEmployees.find((e) => e.id === uid)?.id || eligibleEmployees[0]?.id || "");
     const targetDate = prefill?.date || todayIso;
     setEmp(targetEmp);
     setDate(targetDate);
-    const existing = data.attendance.find((a) => a.employeeId === targetEmp && a.date === targetDate);
-    const inVal = toTimeInputValue(prefill?.checkIn || existing?.checkIn);
-    const outVal = toTimeInputValue(prefill?.checkOut || existing?.checkOut);
-    setIn(inVal || defaultIn);
-    setOut(outVal || defaultOut);
-    if (existing?.checkIn && !existing?.checkOut) {
-      setTarget("checkOut");
-    } else if (!existing?.checkIn && existing?.checkOut) {
-      setTarget("checkIn");
-    } else {
-      setTarget("checkIn");
-    }
+    applySelectionDefaults(targetEmp, targetDate, prefill?.checkIn, prefill?.checkOut);
     setReason("");
     setTicketRef("");
-  }, [prefill, defaultIn, defaultOut, open, uid, todayIso, data.attendance]);
+  }, [open, prefill, isEmployee, uid, todayIso, eligibleEmployees, applySelectionDefaults]);
+
+  useEffect(() => {
+    if (!open || emp || eligibleEmployees.length === 0 || isEmployee) return;
+    const fallbackEmp = eligibleEmployees.find((e) => e.id === uid)?.id || eligibleEmployees[0].id;
+    setEmp(fallbackEmp);
+    applySelectionDefaults(fallbackEmp, date);
+  }, [open, emp, eligibleEmployees, isEmployee, uid, date, applySelectionDefaults]);
+
+  const handleEmployeeChange = (nextEmp: string) => {
+    setEmp(nextEmp);
+    applySelectionDefaults(nextEmp, date);
+  };
+
+  const handleDateChange = (nextDate: string) => {
+    setDate(nextDate);
+    applySelectionDefaults(emp, nextDate);
+  };
 
   const rec = data.attendance.find((a) => a.employeeId === emp && a.date === date);
   const origInMins = rec?.checkIn ? parseTimeToMinutes(rec.checkIn) : null;
@@ -2418,10 +2458,12 @@ function CorrectionDialog({
                 <Field label="Employee" hint="Submitting correction for staff member">
                   <Sel
                     value={emp}
-                    onChange={setEmp}
-                    options={data.employees
-                      .filter((e) => inScope(e.id))
-                      .map((e) => ({ value: e.id, label: `${e.name} (${e.id}) · ${e.department}` }))}
+                    onChange={handleEmployeeChange}
+                    placeholder="Choose employee..."
+                    options={eligibleEmployees.map((e) => ({
+                      value: e.id,
+                      label: `${e.name} (${e.id}) · ${e.department}`,
+                    }))}
                   />
                 </Field>
               </div>
@@ -2440,13 +2482,7 @@ function CorrectionDialog({
                   type="date"
                   value={date}
                   max={todayIso}
-                  onChange={(e) => {
-                    const nextDate = e.target.value;
-                    setDate(nextDate);
-                    const nextRec = data.attendance.find((a) => a.employeeId === emp && a.date === nextDate);
-                    setIn(toTimeInputValue(nextRec?.checkIn) || defaultIn);
-                    setOut(toTimeInputValue(nextRec?.checkOut) || defaultOut);
-                  }}
+                  onChange={(e) => handleDateChange(e.target.value)}
                   className="h-9"
                 />
               </Field>

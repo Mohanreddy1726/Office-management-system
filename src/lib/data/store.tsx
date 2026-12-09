@@ -923,6 +923,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [data, session, prefs, hydrated]);
 
+  const setAttendanceRecords = useCallback((records: AttendanceRecord[]) => {
+    setData((d) => ({ ...d, attendance: records }));
+  }, []);
+
   const store = useMemo<Store>(() => {
     const stamp = () => new Date().toISOString().slice(0, 16).replace("T", " ");
     const audit: Store["audit"] = (e) =>
@@ -1228,9 +1232,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setData((d) => ({ ...d, attendance: d.attendance.map((r) => (set.has(r.id) ? { ...r, confirmation: "Locked" } : r)) }));
         audit({ user: session ? nameOf(data, session.userId) : "Demo", action: "Locked attendance period", module: "Attendance", record: `${ids.length} records`, outcome: "Success" });
       },
-      setAttendanceRecords: (records) => {
-        setData((d) => ({ ...d, attendance: records }));
-      },
+      setAttendanceRecords,
       addImport: (b) => {
         setData((d) => ({ ...d, imports: [{ ...b, id: `IMP-${d.imports.length + 1}` }, ...d.imports] }));
         audit({ user: session ? nameOf(data, session.userId) : "Demo", action: "Imported punch file", module: "Biometric", record: b.batch, outcome: "Success", details: `${b.received} received, ${b.processed} processed` });
@@ -2158,7 +2160,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
     };
     return s;
-  }, [data, session, prefs, hydrated, attendanceSynced, pendingDocumentsCount, syncEmployeesAsync, syncAttendanceAsync, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync]);
+  }, [data, session, prefs, hydrated, attendanceSynced, pendingDocumentsCount, syncEmployeesAsync, syncAttendanceAsync, setAttendanceRecords, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync]);
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
 }
