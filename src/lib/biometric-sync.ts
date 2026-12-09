@@ -26,14 +26,39 @@ export function getISTDateComponents(date: Date) {
   return { dateStr, timeStr, hour24, minute };
 }
 
+export type BiometricPunchType = "CheckIn" | "CheckOut" | "Unknown";
+
+export interface BiometricPunchEntry {
+  punchTime: Date;
+  punchType?: BiometricPunchType;
+}
+
 /**
- * Summarizes an array of punch timestamps for a single IST day.
- * If only one punch exists:
- * - At/after 14:00 IST -> treated as evening Check-Out with missed Check-In (`Half-day`, `exception: "Missed Check-In"`).
- * - Before 14:00 IST -> treated as Check-In; past days without Check-Out are flagged `Missed Check-Out`.
+ * Maps ADMS ATTLOG column 2 (`Status`) / punch-state codes from eSSL / ZKTeco devices
+ * into CheckIn / CheckOut / Unknown:
+ * - 0 = Check-In, 3 = Break-In, 4 = OT-In
+ * - 1 = Check-Out, 2 = Break-Out, 5 = OT-Out
+ */
+export function mapAdmsStatusToPunchType(rawStatus?: string | null): BiometricPunchType {
+  const s = String(rawStatus ?? "").trim().toUpperCase();
+  if (!s) return "Unknown";
+  if (s === "0" || s === "3" || s === "4" || s === "I" || s === "IN" || s === "CHECKIN" || s === "CHECK-IN") {
+    return "CheckIn";
+  }
+  if (s === "1" || s === "2" || s === "5" || s === "O" || s === "OUT" || s === "CHECKOUT" || s === "CHECK-OUT") {
+    return "CheckOut";
+  }
+  return "Unknown";
+}
+
+/**
+ * Summarizes an array of punches for a single IST day.
+ * - When explicit `CheckIn` / `CheckOut` punch types exist (e.g. from the machine's
+ *   Check-In / Check-Out selection), uses those selections directly instead of guessing from time of day.
+ * - Falls back to timestamp ordering / 14:00 cutoff only for legacy `Unknown` punches without state metadata.
  */
 export function summarizeDayPunches(
-  rawPunches: Date[],
+  rawPunches: Array<Date | BiometricPunchEntry>,
   dateStr: string,
   todayDateStr: string = getISTDateComponents(new Date()).dateStr
 ): {
@@ -43,15 +68,58 @@ export function summarizeDayPunches(
   status: "Present" | "Late" | "Half-day";
   exception: string;
 } {
-  const punches = [...rawPunches].sort((a, b) => a.getTime() - b.getTime());
-  const first = punches[0];
-  const last = punches[punches.length - 1];
-  const firstComp = getISTDateComponents(first);
+  const entries: Array<{ punchTime: Date; punchType: BiometricPunchType }> = rawPunches
+    .map((item) =>
+      item instanceof Date
+        ? { punchTime: item, punchType: "Unknown" as BiometricPunchType }
+        : { punchTime: item.punchTime, punchType: item.punchType || "Unknown" }
+    )
+    .filter((item) => item.punchTime && !isNaN(item.punchTime.getTime()))
+    .sort((a, b) => a.punchTime.getTime() - b.punchTime.getTime());
 
-  if (punches.length > 1 && last.getTime() - first.getTime() >= 2 * 60 * 1000) {
-    const checkIn = firstComp.timeStr;
-    const checkOut = getISTDateComponents(last).timeStr;
-    const totalHours = Math.round(((last.getTime() - first.getTime()) / (1000 * 60 * 60)) * 10) / 10;
+  const checkIns = entries.filter((e) => e.punchType === "CheckIn").map((e) => e.punchTime);
+  const checkOuts = entries.filter((e) => e.punchType === "CheckOut").map((e) => e.punchTime);
+  const unknowns = entries.filter((e) => e.punchType === "Unknown").map((e) => e.punchTime);
+
+  let inDt: Date | null = null;
+  let outDt: Date | null = null;
+
+  if (checkIns.length > 0 || checkOuts.length > 0) {
+    // Honor explicit machine Check-In / Check-Out selections
+    inDt = checkIns.length > 0 ? checkIns[0] : null;
+    outDt = checkOuts.length > 0 ? checkOuts[checkOuts.length - 1] : null;
+
+    // Pair with an unlabelled historical punch on the same day if only one side was explicitly tagged
+    if (inDt && !outDt && unknowns.length > 0) {
+      const candidateOut = [...unknowns].reverse().find((d) => d.getTime() - inDt!.getTime() >= 2 * 60 * 1000);
+      if (candidateOut) outDt = candidateOut;
+    } else if (!inDt && outDt && unknowns.length > 0) {
+      const candidateIn = unknowns.find((d) => outDt!.getTime() - d.getTime() >= 2 * 60 * 1000);
+      if (candidateIn) inDt = candidateIn;
+    }
+  } else if (unknowns.length > 0) {
+    // Pure legacy/TCP fallback where punch state is Unknown
+    const first = unknowns[0];
+    const last = unknowns[unknowns.length - 1];
+    if (unknowns.length > 1 && last.getTime() - first.getTime() >= 2 * 60 * 1000) {
+      inDt = first;
+      outDt = last;
+    } else {
+      const comp = getISTDateComponents(first);
+      const mins = comp.hour24 * 60 + comp.minute;
+      if (mins >= 14 * 60) {
+        outDt = first;
+      } else {
+        inDt = first;
+      }
+    }
+  }
+
+  if (inDt && outDt) {
+    const checkIn = getISTDateComponents(inDt).timeStr;
+    const checkOut = getISTDateComponents(outDt).timeStr;
+    const rawHours = (outDt.getTime() - inDt.getTime()) / (1000 * 60 * 60);
+    const totalHours = rawHours > 0 ? Math.round(rawHours * 10) / 10 : 0;
     const loginClass = classifyLoginTime(checkIn);
     let status: "Present" | "Late" | "Half-day" =
       loginClass.status === "Half Day" ? "Half-day" : loginClass.status;
@@ -61,27 +129,31 @@ export function summarizeDayPunches(
     return { checkIn, checkOut, totalHours, status, exception: "" };
   }
 
-  const singleMins = firstComp.hour24 * 60 + firstComp.minute;
-  if (singleMins >= 14 * 60) {
+  if (outDt && !inDt) {
     return {
       checkIn: null,
-      checkOut: firstComp.timeStr,
+      checkOut: getISTDateComponents(outDt).timeStr,
       totalHours: 0,
       status: "Half-day",
       exception: "Missed Check-In",
     };
   }
 
-  const loginClass = classifyLoginTime(firstComp.timeStr);
-  const status: "Present" | "Late" | "Half-day" =
-    loginClass.status === "Half Day" ? "Half-day" : loginClass.status;
-  return {
-    checkIn: firstComp.timeStr,
-    checkOut: null,
-    totalHours: 0,
-    status,
-    exception: dateStr < todayDateStr ? "Missed Check-Out" : "",
-  };
+  if (inDt && !outDt) {
+    const checkIn = getISTDateComponents(inDt).timeStr;
+    const loginClass = classifyLoginTime(checkIn);
+    const status: "Present" | "Late" | "Half-day" =
+      loginClass.status === "Half Day" ? "Half-day" : loginClass.status;
+    return {
+      checkIn,
+      checkOut: null,
+      totalHours: 0,
+      status,
+      exception: dateStr < todayDateStr ? "Missed Check-Out" : "",
+    };
+  }
+
+  return { checkIn: null, checkOut: null, totalHours: 0, status: "Half-day", exception: "" };
 }
 
 function checkTcpPort(host: string, port: number, timeoutMs = 1500): Promise<boolean> {
@@ -112,7 +184,7 @@ export async function reconcileEmployeePunches(
   const cleanBioId = String(biometricId).trim();
   if (!cleanBioId) return 0;
 
-  const punchesList: Date[] = [];
+  const punchesList: BiometricPunchEntry[] = [];
 
   // 1. Try to connect to live physical terminal only if reachable on LAN
   try {
@@ -131,7 +203,7 @@ export async function reconcileEmployeePunches(
           if (String(log.deviceUserId).trim() === cleanBioId && log.recordTime) {
             const d = new Date(log.recordTime);
             if (!isNaN(d.getTime()) && d.getFullYear() >= 2020) {
-              punchesList.push(d);
+              punchesList.push({ punchTime: d, punchType: "Unknown" });
             }
           }
         }
@@ -141,25 +213,37 @@ export async function reconcileEmployeePunches(
     // Machine unreachable from current host (e.g. cloud deployment), fallback to DB
   }
 
-  // 2. Also retrieve unresolved stored punches from MongoDB Atlas
-  const dbPunches = await UnmappedPunch.find({ biometricId: cleanBioId }).select("punchTime").lean();
+  // 2. Also retrieve stored punches from MongoDB Atlas (preserving explicit CheckIn / CheckOut punchType)
+  const dbPunches = await UnmappedPunch.find({ biometricId: cleanBioId })
+    .select("punchTime punchType")
+    .lean();
+  const seenTs = new Map<number, BiometricPunchEntry>();
+  for (const p of punchesList) {
+    seenTs.set(p.punchTime.getTime(), p);
+  }
   for (const p of dbPunches) {
     if (p.punchTime) {
       const d = new Date(p.punchTime);
       if (!isNaN(d.getTime()) && d.getFullYear() >= 2020) {
-        punchesList.push(d);
+        const pt: BiometricPunchType =
+          p.punchType === "CheckIn" || p.punchType === "CheckOut" ? p.punchType : "Unknown";
+        const existing = seenTs.get(d.getTime());
+        if (!existing || (existing.punchType === "Unknown" && pt !== "Unknown")) {
+          seenTs.set(d.getTime(), { punchTime: d, punchType: pt });
+        }
       }
     }
   }
+  const mergedPunches = Array.from(seenTs.values());
 
-  if (punchesList.length === 0) return 0;
+  if (mergedPunches.length === 0) return 0;
 
   // Group punches by IST date YYYY-MM-DD
-  const dayGroups = new Map<string, Date[]>();
-  for (const d of punchesList) {
-    const { dateStr } = getISTDateComponents(d);
+  const dayGroups = new Map<string, BiometricPunchEntry[]>();
+  for (const entry of mergedPunches) {
+    const { dateStr } = getISTDateComponents(entry.punchTime);
     if (!dayGroups.has(dateStr)) dayGroups.set(dateStr, []);
-    dayGroups.get(dateStr)!.push(d);
+    dayGroups.get(dateStr)!.push(entry);
   }
 
   const todayIst = getISTDateComponents(new Date()).dateStr;
@@ -220,7 +304,7 @@ export async function reconcileAllActiveMappings(): Promise<{ processedPunches: 
     biometricId: { $in: activePins },
     resolved: false,
   })
-    .select("biometricId punchTime")
+    .select("biometricId punchTime punchType")
     .lean();
 
   if (pendingPunches.length === 0) return { processedPunches: 0, updatedRecords: 0 };
@@ -229,7 +313,7 @@ export async function reconcileAllActiveMappings(): Promise<{ processedPunches: 
   const employees = await Employee.find({}, "employeeId name department branch").lean();
   const empMap = new Map(employees.map((e) => [e.employeeId, e]));
 
-  const dayGroups = new Map<string, { employeeId: string; date: string; punches: Date[] }>();
+  const dayGroups = new Map<string, { employeeId: string; date: string; punches: BiometricPunchEntry[] }>();
   for (const p of pendingPunches) {
     if (!p.punchTime) continue;
     const d = new Date(p.punchTime);
@@ -243,7 +327,9 @@ export async function reconcileAllActiveMappings(): Promise<{ processedPunches: 
     if (!dayGroups.has(key)) {
       dayGroups.set(key, { employeeId: mapping.employeeId, date: dateStr, punches: [] });
     }
-    dayGroups.get(key)!.punches.push(d);
+    const pt: BiometricPunchType =
+      p.punchType === "CheckIn" || p.punchType === "CheckOut" ? p.punchType : "Unknown";
+    dayGroups.get(key)!.punches.push({ punchTime: d, punchType: pt });
   }
 
   const todayIst = getISTDateComponents(new Date()).dateStr;
@@ -783,8 +869,10 @@ export async function recordAdmsCommandCompletion(serialNumber?: string | null, 
  * Parses eSSL / ZKTeco ADMS `ATTLOG` tab-separated lines:
  * `PIN\tYYYY-MM-DD HH:MM:SS\tStatus\tVerify\tWorkCode...`
  */
-export function parseAdmsAttLogPayload(rawBody: string): Array<{ biometricId: string; punchTime: Date }> {
-  const results: Array<{ biometricId: string; punchTime: Date }> = [];
+export function parseAdmsAttLogPayload(
+  rawBody: string
+): Array<{ biometricId: string; punchTime: Date; punchType: BiometricPunchType; rawStatus: string }> {
+  const results: Array<{ biometricId: string; punchTime: Date; punchType: BiometricPunchType; rawStatus: string }> = [];
   if (!rawBody) return results;
 
   const lines = rawBody.split(/\r?\n/);
@@ -792,17 +880,19 @@ export function parseAdmsAttLogPayload(rawBody: string): Array<{ biometricId: st
     const line = rawLine.trim();
     if (!line) continue;
 
-    // Standard ADMS separates fields by tab; tolerate multi-space separation too
+    // Standard ADMS separates fields by tab: PIN\tYYYY-MM-DD HH:MM:SS\tStatus\tVerify\tWorkCode
     const parts = line.includes("\t") ? line.split("\t") : line.split(/\s{2,}/);
     let pin = (parts[0] || "").trim();
     let tsRaw = (parts[1] || "").trim();
+    let statusRaw = (parts[2] || "").trim();
 
-    // Fallback if separated by single space: PIN YYYY-MM-DD HH:MM:SS ...
+    // Fallback if separated by single space: PIN YYYY-MM-DD HH:MM:SS Status ...
     if (!tsRaw) {
-      const m = /^(\S+)\s+(\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2})/.exec(line);
+      const m = /^(\S+)\s+(\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2})(?:\s+(\S+))?/.exec(line);
       if (m) {
         pin = m[1].trim();
         tsRaw = m[2].trim();
+        statusRaw = (m[3] || "").trim();
       }
     }
 
@@ -811,7 +901,12 @@ export function parseAdmsAttLogPayload(rawBody: string): Array<{ biometricId: st
     const punchTime = new Date(normalizedIso);
     if (isNaN(punchTime.getTime()) || punchTime.getFullYear() < 2020) continue;
 
-    results.push({ biometricId: pin, punchTime });
+    results.push({
+      biometricId: pin,
+      punchTime,
+      punchType: mapAdmsStatusToPunchType(statusRaw),
+      rawStatus: statusRaw,
+    });
   }
 
   return results;
@@ -823,13 +918,27 @@ export function parseAdmsAttLogPayload(rawBody: string): Array<{ biometricId: st
 export async function ingestAdmsAttendancePunches(input: {
   serialNumber?: string | null;
   attStamp?: string | null;
-  punches: Array<{ biometricId: string; punchTime: Date }>;
+  punches: Array<{ biometricId: string; punchTime: Date; punchType?: BiometricPunchType; rawStatus?: string }>;
+  rawSample?: string | null;
 }): Promise<{ processed: number; updatedRecords: number; unmappedSaved: number }> {
   const punches = input.punches || [];
+  const sampleNote = input.rawSample
+    ? {
+        $push: {
+          admsDebugLogs: {
+            $each: [`[${getISTDateComponents(new Date()).timeStr}] ${input.rawSample}`],
+            $slice: -15,
+          },
+        },
+      }
+    : undefined;
   const devMeta = await touchAdmsDeviceHeartbeat(input.serialNumber, input.attStamp, null, {
     admsLastBatchCount: punches.length,
     admsLastIngestAt: new Date(),
   });
+  if (sampleNote && devMeta.deviceId) {
+    await BiometricDevice.updateOne({ deviceId: devMeta.deviceId }, sampleNote).catch(() => {});
+  }
   if (punches.length === 0) {
     return { processed: 0, updatedRecords: 0, unmappedSaved: 0 };
   }
@@ -842,11 +951,15 @@ export async function ingestAdmsAttendancePunches(input: {
   const recentCutoffIso = getISTDateComponents(new Date(Date.now() - 35 * 86400000)).dateStr;
 
   const unmappedBulk: any[] = [];
-  const touchedGroups = new Map<string, { employeeId: string; biometricId: string; dateStr: string; punches: Date[] }>();
+  const touchedGroups = new Map<
+    string,
+    { employeeId: string; biometricId: string; dateStr: string; punches: BiometricPunchEntry[] }
+  >();
   let unmappedSaved = 0;
 
   for (const p of punches) {
     const pin = String(p.biometricId).trim();
+    const punchType: BiometricPunchType = p.punchType || "Unknown";
     const { dateStr } = getISTDateComponents(p.punchTime);
     const mapping = pinToMapping.get(pin);
 
@@ -859,7 +972,7 @@ export async function ingestAdmsAttendancePunches(input: {
               deviceId: devMeta.deviceId,
               biometricId: pin,
               punchTime: p.punchTime,
-              punchType: "Unknown",
+              punchType,
               resolved: true,
               updatedAt: new Date(),
             },
@@ -878,7 +991,7 @@ export async function ingestAdmsAttendancePunches(input: {
           punches: [],
         });
       }
-      touchedGroups.get(key)!.punches.push(p.punchTime);
+      touchedGroups.get(key)!.punches.push({ punchTime: p.punchTime, punchType });
     } else if (dateStr >= recentCutoffIso) {
       unmappedSaved++;
       unmappedBulk.push({
@@ -889,7 +1002,7 @@ export async function ingestAdmsAttendancePunches(input: {
               deviceId: devMeta.deviceId,
               biometricId: pin,
               punchTime: p.punchTime,
-              punchType: "Unknown",
+              punchType,
               resolved: false,
               updatedAt: new Date(),
             },
@@ -925,7 +1038,7 @@ export async function ingestAdmsAttendancePunches(input: {
       biometricId: { $in: candidatePins },
       punchTime: { $gte: minDayStart, $lte: maxDayEnd },
     })
-      .select("biometricId punchTime")
+      .select("biometricId punchTime punchType")
       .lean(),
   ]);
 
@@ -933,7 +1046,7 @@ export async function ingestAdmsAttendancePunches(input: {
     existingAttDocs.map((doc: any) => [`${doc.employeeId}_${doc.date}`, doc])
   );
 
-  const storedPunchMap = new Map<string, Date[]>();
+  const storedPunchMap = new Map<string, BiometricPunchEntry[]>();
   for (const sp of storedDayPunches) {
     if (!sp.punchTime) continue;
     const d = new Date(sp.punchTime);
@@ -941,7 +1054,9 @@ export async function ingestAdmsAttendancePunches(input: {
     const { dateStr } = getISTDateComponents(d);
     const k = `${String(sp.biometricId).trim()}_${dateStr}`;
     if (!storedPunchMap.has(k)) storedPunchMap.set(k, []);
-    storedPunchMap.get(k)!.push(d);
+    const pt: BiometricPunchType =
+      sp.punchType === "CheckIn" || sp.punchType === "CheckOut" ? sp.punchType : "Unknown";
+    storedPunchMap.get(k)!.push({ punchTime: d, punchType: pt });
   }
 
   const todayIst = getISTDateComponents(new Date()).dateStr;
@@ -956,16 +1071,36 @@ export async function ingestAdmsAttendancePunches(input: {
       continue;
     }
 
-    const mergedMap = new Map<number, Date>();
-    for (const d of group.punches) {
-      mergedMap.set(d.getTime(), d);
+    const mergedMap = new Map<number, BiometricPunchEntry>();
+    for (const entry of storedPunchMap.get(`${group.biometricId}_${group.dateStr}`) || []) {
+      mergedMap.set(entry.punchTime.getTime(), entry);
     }
-    for (const d of storedPunchMap.get(`${group.biometricId}_${group.dateStr}`) || []) {
-      mergedMap.set(d.getTime(), d);
+    for (const entry of group.punches) {
+      const prev = mergedMap.get(entry.punchTime.getTime());
+      if (!prev || (prev.punchType === "Unknown" && entry.punchType && entry.punchType !== "Unknown")) {
+        mergedMap.set(entry.punchTime.getTime(), entry);
+      }
     }
 
-    const combinedPunches = Array.from(mergedMap.values()).sort((a, b) => a.getTime() - b.getTime());
-    const summary = summarizeDayPunches(combinedPunches, group.dateStr, todayIst);
+    let combinedEntries = Array.from(mergedMap.values()).sort(
+      (a, b) => a.punchTime.getTime() - b.punchTime.getTime()
+    );
+
+    if (existing) {
+      const hasNearbyPunch = (dt: Date) =>
+        combinedEntries.some((entry) => Math.abs(entry.punchTime.getTime() - dt.getTime()) < 90_000);
+
+      const existingInDt = istDateTimeFromTimeLabel(group.dateStr, existing.checkIn);
+      const existingOutDt = istDateTimeFromTimeLabel(group.dateStr, existing.checkOut);
+      if (existingInDt && !hasNearbyPunch(existingInDt)) {
+        combinedEntries.push({ punchTime: existingInDt, punchType: "CheckIn" });
+      }
+      if (existingOutDt && !hasNearbyPunch(existingOutDt)) {
+        combinedEntries.push({ punchTime: existingOutDt, punchType: "CheckOut" });
+      }
+    }
+
+    const summary = summarizeDayPunches(combinedEntries, group.dateStr, todayIst);
 
     let finalCheckIn = summary.checkIn;
     let finalCheckOut = summary.checkOut;
@@ -975,35 +1110,9 @@ export async function ingestAdmsAttendancePunches(input: {
     let finalSource: "Biometric" | "Manual" = "Biometric";
     let finalDevice = devMeta.name || "eSSL K30 Pro - Main Office";
 
-    if (existing) {
-      // Preserve single existing checkIn/checkOut if not already represented by a nearby raw punch
-      const hasNearbyPunch = (dt: Date) =>
-        Array.from(mergedMap.keys()).some((ts) => Math.abs(ts - dt.getTime()) < 90_000);
-
-      const existingInDt = istDateTimeFromTimeLabel(group.dateStr, existing.checkIn);
-      const existingOutDt = istDateTimeFromTimeLabel(group.dateStr, existing.checkOut);
-      const withExisting = new Map<number, Date>(mergedMap);
-      let addedExisting = false;
-      if (existingInDt && !hasNearbyPunch(existingInDt)) {
-        withExisting.set(existingInDt.getTime(), existingInDt);
-        addedExisting = true;
-      }
-      if (existingOutDt && !hasNearbyPunch(existingOutDt)) {
-        withExisting.set(existingOutDt.getTime(), existingOutDt);
-        addedExisting = true;
-      }
-      if (addedExisting) {
-        const reSummarized = summarizeDayPunches(Array.from(withExisting.values()), group.dateStr, todayIst);
-        finalCheckIn = reSummarized.checkIn;
-        finalCheckOut = reSummarized.checkOut;
-        finalHours = reSummarized.totalHours;
-        finalStatus = reSummarized.status;
-        finalException = reSummarized.exception;
-      }
-      if (existing.source === "Manual") {
-        finalSource = "Manual";
-        finalDevice = existing.deviceUsed || finalDevice;
-      }
+    if (existing?.source === "Manual") {
+      finalSource = "Manual";
+      finalDevice = existing.deviceUsed || finalDevice;
     }
 
     const emp = empMap.get(group.employeeId);

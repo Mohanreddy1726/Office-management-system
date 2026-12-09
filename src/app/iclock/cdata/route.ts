@@ -83,12 +83,14 @@ export async function POST(req: NextRequest) {
     }
 
     const punches = parseAdmsAttLogPayload(rawBody);
+    const rawFirstLine = rawBody.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim().slice(0, 120) || "";
     const result = await ingestAdmsAttendancePunches({
       serialNumber: sn,
       attStamp: stamp && stamp !== "9999" ? stamp : null,
       punches,
+      rawSample: rawFirstLine ? `ATTLOG(${punches.length}): ${rawFirstLine}` : null,
     });
-    console.log(`[ADMS POST /iclock/cdata] sn=${sn} table=${table || "ATTLOG"} stamp=${stamp} parsed=${punches.length} updated=${result.updatedRecords}`);
+    console.log(`[ADMS POST /iclock/cdata] sn=${sn} table=${table || "ATTLOG"} stamp=${stamp} parsed=${punches.length} updated=${result.updatedRecords} sample="${rawFirstLine}"`);
 
     return plainText(`OK: ${punches.length}`);
   } catch (err: any) {
