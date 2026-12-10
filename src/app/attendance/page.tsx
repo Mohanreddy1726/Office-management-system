@@ -2167,7 +2167,7 @@ function ShiftsAndHolidaysView({
             </h4>
             <ul className="space-y-1 text-xs text-muted-foreground list-disc pl-4">
               <li><strong className="text-foreground">Grace Window (Until 10:10 AM):</strong> Logins up to 10:10 AM are considered On Time (not late) for every employee; late time counts from 10:11 AM.</li>
-              <li><strong className="text-foreground">10:11 AM – 12:00 Noon:</strong> Considered a Late Login (3 late logins in a month = Loss of Pay).</li>
+              <li><strong className="text-foreground">10:11 AM – 12:00 Noon:</strong> Considered a Late Login (no automatic payroll LOP deduction).</li>
               <li><strong className="text-foreground">After 12:00 Noon:</strong> Half-day salary cut (0.5 day LOP).</li>
               <li><strong className="text-foreground">Holiday Work:</strong> Prior-approved work on Sunday/Holiday earns Comp-Off or 1-day Gross Salary encashment.</li>
               <li><strong className="text-foreground">5-Day Rule &amp; LOP Cap:</strong> 5 consecutive absent days without permission = abandonment; LOP max {GVK_POLICY.maxMonthlyLopDays} days/month (except maternity/medical emergency).</li>

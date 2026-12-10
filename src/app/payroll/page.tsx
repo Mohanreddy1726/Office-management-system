@@ -1367,7 +1367,7 @@ export default function PayrollPage() {
                   Loss of Pay (LOP) Review & Unpaid Absence Reconciliation
                 </h4>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Calculated on Gross Salary (<code className="bg-muted px-1.5 py-0.5 rounded text-[11px]">Monthly Gross / 30</code>) from absences, post-12 PM half-days, 3 late logins/mo, and excess leaves. Capped at {GVK_POLICY.maxMonthlyLopDays} days except maternity/medical emergency.
+                  Calculated on Gross Salary (<code className="bg-muted px-1.5 py-0.5 rounded text-[11px]">Monthly Gross / 30</code>) from absences, post-12 PM half-days, and excess leaves. Capped at {GVK_POLICY.maxMonthlyLopDays} days except maternity/medical emergency.
                 </p>
               </div>
 

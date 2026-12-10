@@ -968,7 +968,7 @@ export default function LeavePage() {
                     <li><strong className="text-foreground">Grace Time:</strong> Up to 10 mins (10:10 AM) for 3 logins/month.</li>
                     <li><strong className="text-foreground">10:11 AM – 12:00 PM:</strong> Considered a late login.</li>
                     <li><strong className="text-foreground">After 12:00 noon:</strong> Half-day salary cut.</li>
-                    <li><strong className="text-foreground">3 Late Logins / Month:</strong> Results in Loss of Pay (Gross Salary basis, max 15 days LOP except maternity/medical emergency).</li>
+                    <li><strong className="text-foreground">Late Logins:</strong> Tracked for attendance review (no automatic 3-lates LOP deduction in payroll).</li>
                     <li><strong className="text-foreground">Salary Discussions:</strong> Held only in <strong className="text-foreground">{GVK_POLICY.salaryDiscussionMonth}</strong>.</li>
                   </ul>
                 </div>

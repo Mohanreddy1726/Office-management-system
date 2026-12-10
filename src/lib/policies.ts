@@ -12,7 +12,7 @@ export const GVK_POLICY = {
   graceMinutes: 10, // Up to 10:10 AM
   graceMonthlyLimit: 3, // Accepted for 3 logins in a month
   lateNoonCutoffMinutes: 12 * 60, // 12:00 noon
-  lateLoginsPerLop: 3, // 3 late logins in a month = Loss of Pay
+  lateLoginsPerLop: 0, // Automatic 3 late logins = LOP disabled in payroll
   publicHolidaysPerYear: 12,
   monthlyHolidaysPerMonth: 1, // 1 day off per month apart from Sundays & public holidays
   firstYearMonthlyLeaveCap: 1,
@@ -427,8 +427,8 @@ export function evaluateMonthlyAttendancePolicy(
     }
   }
 
-  // 3 late logins in a month = Loss of Pay (1 day per 3 late logins)
-  const lateLopDays = Math.floor(lateLogins / GVK_POLICY.lateLoginsPerLop);
+  // Automatic 3-lates LOP deduction removed from payroll (HR can still adjust LOP manually if needed)
+  const lateLopDays = 0;
   const halfDayLopDays = halfDayAfterNoonCount * 0.5;
   const absentLopDays = absentDays;
 
@@ -442,7 +442,7 @@ export function evaluateMonthlyAttendancePolicy(
   const excessLeaveLopDays = Math.max(0, paidLeavesTakenInMonth - monthlyPaidAllowance);
 
   const rawLopDays = Number(
-    (lateLopDays + halfDayLopDays + absentLopDays + excessLeaveLopDays).toFixed(1)
+    (halfDayLopDays + absentLopDays + excessLeaveLopDays).toFixed(1)
   );
   const cappedLopDays = Math.min(GVK_POLICY.maxMonthlyLopDays, rawLopDays);
   const isLopCapped = rawLopDays > GVK_POLICY.maxMonthlyLopDays;
@@ -450,7 +450,6 @@ export function evaluateMonthlyAttendancePolicy(
   const parts: string[] = [];
   if (absentLopDays > 0) parts.push(`${absentLopDays} Absent`);
   if (halfDayAfterNoonCount > 0) parts.push(`${halfDayAfterNoonCount} Half-day (>12 PM)`);
-  if (lateLopDays > 0) parts.push(`${lateLopDays}d from ${lateLogins} late logins`);
   if (excessLeaveLopDays > 0) parts.push(`${excessLeaveLopDays}d excess leave (>1/mo)`);
 
   return {

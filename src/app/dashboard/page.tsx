@@ -2059,7 +2059,7 @@ function EmployeeDashboard({ me }: { me: any }) {
               <div className="rounded-xl border border-border/60 bg-background/60 px-2.5 py-2">
                 <span className="text-muted-foreground block">Late (to 12 PM)</span>
                 <span className="font-bold text-amber-600 dark:text-amber-400">
-                  {policySummary.lateLogins} (3 = LOP)
+                  {policySummary.lateLogins} this month
                 </span>
               </div>
               <div className="rounded-xl border border-border/60 bg-background/60 px-2.5 py-2">
