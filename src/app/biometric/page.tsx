@@ -136,7 +136,7 @@ export default function BiometricPage() {
     } catch (err) {
       console.warn("Failed to load biometric data:", err);
     }
-  }, [session, setBiometricSnapshot]);
+  }, [session?.role, session?.userId, session?.employeeId, setBiometricSnapshot]);
 
   useEffect(() => {
     refreshBiometricFromApi();
@@ -238,7 +238,7 @@ export default function BiometricPage() {
 
   const handleCloudSync = async () => {
     setCloudSyncing(true);
-    toast.loading("Sending ADMS Cloud Sync command to eSSL K30 Pro...", { id: "bio-cloud-sync" });
+    toast.loading("Running on-demand Cloud Sync from eSSL K30 Pro...", { id: "bio-cloud-sync" });
     try {
       const res = await fetch("/api/biometric", {
         method: "POST",
@@ -249,11 +249,11 @@ export default function BiometricPage() {
         body: JSON.stringify({ action: "cloud_sync" }),
       });
       const json = await res.json();
-      await Promise.all([refreshBiometricFromApi(), refreshAttendance()]);
+      await Promise.all([refreshBiometricFromApi(), refreshAttendance(true)]);
       if (res.ok && json.success) {
         toast.success(json.message || "Cloud Sync complete!", { id: "bio-cloud-sync" });
       } else {
-        toast.warning(json.message || json.error || "Cloud Sync timed out waiting for terminal.", {
+        toast.warning(json.message || json.error || "Manual Cloud Sync queued.", {
           id: "bio-cloud-sync",
         });
       }

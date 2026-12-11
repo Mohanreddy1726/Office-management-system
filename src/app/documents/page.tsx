@@ -841,7 +841,7 @@ function DocumentsPageInner() {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await refreshDocuments();
+    await refreshDocuments(true, true);
     toast.success("Documents synchronized with database");
     setRefreshing(false);
   };

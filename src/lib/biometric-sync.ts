@@ -726,7 +726,7 @@ export async function dispatchBiometricSyncThroughBridge(options?: {
 
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 450));
+      await new Promise((r) => setTimeout(r, 900));
       const latest = await SyncJob.findById(job._id).lean();
       if (!latest) break;
       if (latest.status === "completed") {
@@ -1155,88 +1155,96 @@ export async function ingestAdmsAttendancePunches(input: {
 }
 
 /**
- * Triggers an on-demand Cloud ADMS sync by queuing a `DATA QUERY ATTLOG`
- * command for the device and awaiting up to `timeoutMs` for the K30 Pro to
- * upload recent punches through Cloudflare -> Vercel -> MongoDB.
+ * Manual On-Demand Cloud Sync (Zero 24/7 ADMS polling & zero long Vercel CPU spin loops):
+ * 1. If running on office LAN/local server, connects directly to eSSL K30 Pro TCP port.
+ * 2. Otherwise dispatches a short on-demand SyncJob to the Office Biometric Bridge (MongoDB Change Streams).
+ * 3. Also queues a manual ADMS `DATA QUERY ATTLOG` command and immediately reconciles any stored unresolved punches.
  */
-export async function triggerAdmsCloudSync(options?: {
+export async function executeManualCloudSync(options?: {
   startDate?: string;
   endDate?: string;
-  timeoutMs?: number;
+  requestedBy?: string;
+  bridgeTimeoutMs?: number;
 }): Promise<{
   reached: boolean;
   processed: number;
   updatedRecords: number;
+  syncedFrom: "lan_tcp" | "bridge" | "adms_reconcile" | "queued";
   error?: string;
 }> {
-  const timeoutMs = options?.timeoutMs ?? 50000;
   const todayIst = getISTDateComponents(new Date()).dateStr;
   const endDate = options?.endDate || todayIst;
   const startBase = new Date(`${endDate}T00:00:00Z`);
   startBase.setUTCDate(startBase.getUTCDate() - 3);
   const startDate = options?.startDate || startBase.toISOString().slice(0, 10);
 
-  const dev =
-    (await BiometricDevice.findOne({ deviceId: "DEV-01" }).select("_id").lean()) ||
-    (await BiometricDevice.findOne({}).select("_id").lean());
-  if (!dev) {
-    return { reached: false, processed: 0, updatedRecords: 0, error: "No biometric device registered." };
-  }
+  const dev: any =
+    (await BiometricDevice.findOne({ deviceId: "DEV-01" }).select("_id deviceId ipAddress port").lean()) ||
+    (await BiometricDevice.findOne({}).select("_id deviceId ipAddress port").lean());
 
-  const startedAt = new Date();
-  const cmdId = String((Math.floor(Date.now() / 1000) % 900000) + 10000);
-  const cmd = `C:${cmdId}:DATA QUERY ATTLOG StartTime=${startDate} 00:00:00\tEndTime=${endDate} 23:59:59`;
+  const isVercelCloud = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
 
-  await BiometricDevice.updateOne(
-    { _id: dev._id },
-    {
-      $set: {
-        pendingAdmsCommand: cmd,
-        pendingAdmsCommandId: cmdId,
-        admsLastBatchCount: 0,
-      },
-      $unset: { completedAdmsCommandId: "" },
-    }
-  );
-
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 1500));
-    const latest = await BiometricDevice.findById(dev._id)
-      .select("completedAdmsCommandId admsLastIngestAt admsLastBatchCount")
-      .lean();
-    if (!latest) break;
-
-    const cmdCompleted = latest.completedAdmsCommandId === cmdId;
-    const ingestedAfterStart =
-      latest.admsLastIngestAt && new Date(latest.admsLastIngestAt).getTime() >= startedAt.getTime();
-
-    if (cmdCompleted) {
-      const hasUnresolved = await UnmappedPunch.exists({ resolved: false });
-      const reconciled = hasUnresolved
-        ? await reconcileAllActiveMappings()
-        : { processedPunches: 0, updatedRecords: latest.admsLastBatchCount || 0 };
+  // 1. Direct LAN TCP connect when not running inside Vercel Cloud
+  if (!isVercelCloud && dev?.ipAddress) {
+    const directRes = await syncLiveBiometricHardware(dev.ipAddress, dev.port || 4370, {
+      recentOnlyDays: 4,
+      connectTimeoutMs: 1500,
+    });
+    if (directRes.success) {
       return {
         reached: true,
-        processed: latest.admsLastBatchCount || 0,
-        updatedRecords: reconciled.updatedRecords,
+        processed: directRes.recentLogsChecked ?? directRes.totalLogs ?? 0,
+        updatedRecords: directRes.updatedRecords,
+        syncedFrom: "lan_tcp",
       };
     }
+  }
 
-    if (ingestedAfterStart) {
-      // Allow a brief settle for multi-chunk uploads or devicecmd acknowledgement
-      await new Promise((r) => setTimeout(r, 1200));
-      const settled = await BiometricDevice.findById(dev._id)
-        .select("admsLastBatchCount")
-        .lean();
-      const hasUnresolved = await UnmappedPunch.exists({ resolved: false });
-      const reconciled = hasUnresolved
-        ? await reconcileAllActiveMappings()
-        : { processedPunches: 0, updatedRecords: settled?.admsLastBatchCount || latest.admsLastBatchCount || 0 };
+  // 2. Wake Office Biometric Bridge via MongoDB Change Streams (0% idle CPU)
+  const bridgeRes = await dispatchBiometricSyncThroughBridge({
+    action: "sync_biometric",
+    deviceId: dev?.deviceId || "DEV-01",
+    ipAddress: dev?.ipAddress,
+    port: dev?.port || 4370,
+    requestedBy: options?.requestedBy || "Cloud Sync",
+    timeoutMs: options?.bridgeTimeoutMs ?? 9000,
+  });
+
+  if (bridgeRes.reached) {
+    return {
+      reached: true,
+      processed: bridgeRes.summary?.recentLogsChecked ?? bridgeRes.summary?.totalLogs ?? 0,
+      updatedRecords: bridgeRes.summary?.updatedRecords ?? 0,
+      syncedFrom: "bridge",
+    };
+  }
+
+  // 3. Queue manual ADMS DATA QUERY ATTLOG and immediately reconcile any stored ADMS punches
+  if (dev?._id) {
+    const cmdId = String((Math.floor(Date.now() / 1000) % 900000) + 10000);
+    const cmd = `C:${cmdId}:DATA QUERY ATTLOG StartTime=${startDate} 00:00:00\tEndTime=${endDate} 23:59:59`;
+    await BiometricDevice.updateOne(
+      { _id: dev._id },
+      {
+        $set: {
+          pendingAdmsCommand: cmd,
+          pendingAdmsCommandId: cmdId,
+          admsPollingMode: "manual",
+        },
+        $unset: { completedAdmsCommandId: "" },
+      }
+    ).catch(() => {});
+  }
+
+  const hasUnresolved = await UnmappedPunch.exists({ resolved: false });
+  if (hasUnresolved) {
+    const reconciled = await reconcileAllActiveMappings();
+    if (reconciled.updatedRecords > 0 || reconciled.processedPunches > 0) {
       return {
         reached: true,
-        processed: settled?.admsLastBatchCount || latest.admsLastBatchCount || 0,
+        processed: reconciled.processedPunches,
         updatedRecords: reconciled.updatedRecords,
+        syncedFrom: "adms_reconcile",
       };
     }
   }
@@ -1245,6 +1253,8 @@ export async function triggerAdmsCloudSync(options?: {
     reached: false,
     processed: 0,
     updatedRecords: 0,
-    error: "Cloud Sync command queued, but the K30 Pro did not push within 50s. Ensure the terminal is online and retry.",
+    syncedFrom: "queued",
+    error:
+      "Office Biometric Bridge is offline and auto ADMS polling is disabled. Start RenDesk Biometric Bridge on the office PC for instant on-demand Cloud Sync, or send punches directly from the terminal.",
   };
 }

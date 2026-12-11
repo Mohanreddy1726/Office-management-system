@@ -288,7 +288,7 @@ export default function LeavePage() {
                 disabled={refreshing}
                 onClick={async () => {
                   setRefreshing(true);
-                  await Promise.all([refreshLeaves(), refreshCompOffs()]);
+                  await Promise.all([refreshLeaves(true), refreshCompOffs(true)]);
                   toast.success("Leave & Comp-Off data synchronized with database");
                   setRefreshing(false);
                 }}

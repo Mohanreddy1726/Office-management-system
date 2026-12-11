@@ -2,7 +2,7 @@
 
 // RenDesk demo store: single source of truth for mock data, demo session,
 // UI prefs and simulated workflows. Persisted to localStorage (frontend only).
-import { createContext, useContext, useEffect, useMemo, useState, useCallback, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback, type ReactNode } from "react";
 import { seedState, DEMO_EMPLOYEES } from "./seed";
 import { classifyLoginTime, GVK_LEAVE_POLICIES } from "@/lib/policies";
 import type {
@@ -32,7 +32,7 @@ export interface Store {
   can: (module: string, action: string) => boolean;
   audit: (e: Omit<AuditEntry, "id" | "timestamp">) => void;
   // employees
-  refreshEmployees: () => Promise<void>;
+  refreshEmployees: (force?: boolean) => Promise<void>;
   addEmployee: (e: Omit<Employee, "id"> & { id?: string }) => string;
   updateEmployee: (id: string, patch: Partial<Employee>, auditNote?: string) => void;
   deleteEmployee: (id: string, skipApi?: boolean) => void;
@@ -45,8 +45,8 @@ export interface Store {
   bulkConfirmAttendance: (recordIds: string[]) => void;
   lockAttendance: (recordIds: string[]) => void;
   setAttendanceRecords: (records: AttendanceRecord[]) => void;
-  refreshAttendance: () => Promise<void>;
-  refreshMonthlyConfirmations: (period?: string) => Promise<void>;
+  refreshAttendance: (force?: boolean) => Promise<void>;
+  refreshMonthlyConfirmations: (period?: string, force?: boolean) => Promise<void>;
   confirmMonthlyAttendance: (payload: {
     employeeId?: string;
     period: string;
@@ -63,16 +63,16 @@ export interface Store {
   addShift: (s: Omit<Shift, "id">) => void;
   updateShift: (id: string, patch: Partial<Omit<Shift, "id">>) => void;
   deleteShift: (id: string) => void;
-  refreshHolidays: () => Promise<void>;
+  refreshHolidays: (force?: boolean) => Promise<void>;
   addHoliday: (h: Omit<Holiday, "id">) => Promise<{ ok: boolean; error?: string }>;
   deleteHoliday: (id: string) => Promise<{ ok: boolean; error?: string }>;
   // leave & comp-off
   applyLeave: (l: Omit<LeaveRequest, "id" | "timeline" | "status">) => Promise<{ ok: boolean; autoApproved?: boolean; error?: string }>;
   decideLeave: (id: string, decision: "Approved" | "Rejected" | "Clarification", note: string) => void;
   deleteLeave: (id: string) => void;
-  refreshLeaves: () => Promise<void>;
+  refreshLeaves: (force?: boolean) => Promise<void>;
   setLeaveRecords: (records: LeaveRequest[]) => void;
-  refreshCompOffs: () => Promise<void>;
+  refreshCompOffs: (force?: boolean) => Promise<void>;
   requestCompOff: (payload: {
     employeeId?: string;
     workedDate: string;
@@ -93,7 +93,7 @@ export interface Store {
   decideReimbursement: (id: string, status: Reimbursement["status"], note?: string) => void;
   // documents
   pendingDocumentsCount: number;
-  refreshDocuments: (full?: boolean) => Promise<void>;
+  refreshDocuments: (full?: boolean, force?: boolean) => Promise<void>;
   addDocument: (d: Omit<DocumentRecord, "id" | "version">) => Promise<{ ok: boolean; error?: string; status?: DocumentRecord["status"] }>;
   decideDocument: (id: string, status: DocumentRecord["status"]) => Promise<void>;
   acceptOnboardingLetter: (id: string, signatureName?: string) => Promise<{ ok: boolean; error?: string }>;
@@ -111,7 +111,7 @@ export interface Store {
   addAnnouncement: (a: Omit<Announcement, "id">) => void;
   deleteAnnouncement: (id: string) => void;
   // assets
-  refreshAssets: () => Promise<void>;
+  refreshAssets: (force?: boolean) => Promise<void>;
   addAsset: (a: Omit<Asset, "id" | "history" | "status">) => Promise<{ ok: boolean; error?: string }>;
   issueAsset: (id: string, employeeId: string, note?: string) => Promise<{ ok: boolean; error?: string }>;
   returnAsset: (id: string, condition: Asset["condition"], note?: string) => Promise<{ ok: boolean; error?: string }>;
@@ -145,7 +145,7 @@ export interface Store {
     decision: "approve" | "reject",
     reason?: string
   ) => Promise<{ ok: boolean; error?: string; resignation?: Resignation; experienceLetterDocId?: string }>;
-  refreshResignations: () => Promise<void>;
+  refreshResignations: (force?: boolean) => Promise<void>;
   // admin
   addUser: (u: Omit<UserAccount, "id" | "lastActivity">) => void;
   updateUser: (id: string, patch: Partial<UserAccount>) => void;
@@ -242,6 +242,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [pendingDocumentsCount, setPendingDocumentsCount] = useState(0);
   const [attendanceSynced, setAttendanceSynced] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const lastSyncAtRef = useRef<Record<string, number>>({});
+  const inFlightSyncRef = useRef<Map<string, Promise<void>>>(new Map());
+
+  const runDedupedSync = useCallback(
+    (key: string, fn: () => Promise<void>, force = false, ttlMs = 45_000): Promise<void> => {
+      const existing = inFlightSyncRef.current.get(key);
+      if (existing) return existing;
+      if (!force) {
+        const last = lastSyncAtRef.current[key] || 0;
+        if (last && Date.now() - last < ttlMs) {
+          return Promise.resolve();
+        }
+      }
+      const p = fn()
+        .then(() => {
+          lastSyncAtRef.current[key] = Date.now();
+        })
+        .finally(() => {
+          inFlightSyncRef.current.delete(key);
+        });
+      inFlightSyncRef.current.set(key, p);
+      return p;
+    },
+    []
+  );
 
   useEffect(() => {
     try {
@@ -367,9 +392,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const fetchLeavesAsync = useCallback(async () => {
-    try {
-      const res = await fetch("/api/leave", {
+  const fetchLeavesAsync = useCallback(
+    (force = false) =>
+      runDedupedSync(
+        "leaves",
+        async () => {
+          try {
+            const res = await fetch("/api/leave", {
         cache: "no-store",
         headers: actorHeaders(session),
       });
@@ -446,14 +475,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           });
         }
       }
-    } catch (err) {
-      console.warn("[syncLeaves error]", err);
-    }
-  }, [session, actorHeaders]);
+          } catch (err) {
+            console.warn("[syncLeaves error]", err);
+          }
+        },
+        force
+      ),
+    [session, actorHeaders, runDedupedSync]
+  );
 
-  const fetchCompOffsAsync = useCallback(async () => {
-    try {
-      const res = await fetch("/api/comp-off", {
+  const fetchCompOffsAsync = useCallback(
+    (force = false) =>
+      runDedupedSync(
+        "compoffs",
+        async () => {
+          try {
+            const res = await fetch("/api/comp-off", {
         cache: "no-store",
         headers: actorHeaders(session),
       });
@@ -487,14 +524,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           compOffBalances: updatedCompOffBalances,
         };
       });
-    } catch (err) {
-      console.warn("[syncCompOffs error]", err);
-    }
-  }, [session, actorHeaders]);
+          } catch (err) {
+            console.warn("[syncCompOffs error]", err);
+          }
+        },
+        force
+      ),
+    [session, actorHeaders, runDedupedSync]
+  );
 
-  const syncNotificationsAsync = useCallback(async () => {
-    try {
-      const userKey = session?.userId || session?.employeeId || "";
+  const syncNotificationsAsync = useCallback(
+    (force = false) =>
+      runDedupedSync(
+        "notifications",
+        async () => {
+          try {
+            const userKey = session?.userId || session?.employeeId || "";
       const res = await fetch("/api/notifications", {
         cache: "no-store",
         headers: {
@@ -585,121 +630,179 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           });
         }
       }
-    } catch {}
-  }, [session]);
-
-  const syncDocumentsAsync = useCallback(
-    async (full = true) => {
-      if (!session) return;
-      try {
-        const res = await fetch(full ? "/api/documents" : "/api/documents?summary=1", {
-          cache: "no-store",
-        });
-        if (!res.ok) return;
-        const resData = await res.json();
-        if (resData?.success && Array.isArray(resData.documents)) {
-          const dbDocs = resData.documents
-            .map(mapApiDocument)
-            .filter((x: DocumentRecord | null): x is DocumentRecord => x !== null);
-          const derivedPending = dbDocs.filter(
-            (x: DocumentRecord) =>
-              x.status === "Pending Verification" ||
-              (session?.role === "employee" && x.status === "Pending Acceptance")
-          ).length;
-          setPendingDocumentsCount(typeof resData.pendingCount === "number" ? resData.pendingCount : derivedPending);
-          setData((d) => {
-            if (full) return { ...d, documents: dbDocs };
-            const prevFileById = new Map(
-              d.documents.filter((p) => Boolean(p.fileUrl)).map((p) => [p.id, p.fileUrl])
-            );
-            const merged = dbDocs.map((doc: DocumentRecord) => ({
-              ...doc,
-              fileUrl: doc.fileUrl || prevFileById.get(doc.id),
-            }));
-            return { ...d, documents: merged };
-          });
-        }
-      } catch {}
-    },
-    [session]
+          } catch {}
+        },
+        force
+      ),
+    [session, runDedupedSync]
   );
 
-  const syncAssetsAsync = useCallback(async () => {
-    if (!session) return;
-    try {
-      const res = await fetch("/api/assets", { cache: "no-store" });
-      if (!res.ok) return;
-      const resData = await res.json();
-      if (resData?.success && Array.isArray(resData.assets)) {
-        const dbAssets: Asset[] = resData.assets.map(mapApiAsset);
-        setData((d) => ({ ...d, assets: dbAssets }));
+  const syncDocumentsAsync = useCallback(
+    async (full = true, force = false) => {
+      if (!session) return;
+      if (!full && !force) {
+        const fullAt = lastSyncAtRef.current["documents_full"] || 0;
+        if (fullAt && Date.now() - fullAt < 45_000) return;
       }
-    } catch {}
-  }, [session]);
-
-  const syncHolidaysAsync = useCallback(async () => {
-    if (!session) return;
-    try {
-      const res = await fetch("/api/holidays", {
-        cache: "no-store",
-        headers: {
-          "x-user-role": session.role,
-          "x-user-id": session.userId,
+      const key = full ? "documents_full" : "documents_summary";
+      return runDedupedSync(
+        key,
+        async () => {
+          try {
+            const res = await fetch(full ? "/api/documents" : "/api/documents?summary=1", {
+              cache: "no-store",
+            });
+            if (!res.ok) return;
+            const resData = await res.json();
+            if (resData?.success && Array.isArray(resData.documents)) {
+              const dbDocs = resData.documents
+                .map(mapApiDocument)
+                .filter((x: DocumentRecord | null): x is DocumentRecord => x !== null);
+              const derivedPending = dbDocs.filter(
+                (x: DocumentRecord) =>
+                  x.status === "Pending Verification" ||
+                  (session?.role === "employee" && x.status === "Pending Acceptance")
+              ).length;
+              setPendingDocumentsCount(typeof resData.pendingCount === "number" ? resData.pendingCount : derivedPending);
+              setData((d) => {
+                if (full) {
+                  lastSyncAtRef.current["documents_summary"] = Date.now();
+                  return { ...d, documents: dbDocs };
+                }
+                const prevFileById = new Map(
+                  d.documents.filter((p) => Boolean(p.fileUrl)).map((p) => [p.id, p.fileUrl])
+                );
+                const merged = dbDocs.map((doc: DocumentRecord) => ({
+                  ...doc,
+                  fileUrl: doc.fileUrl || prevFileById.get(doc.id),
+                }));
+                return { ...d, documents: merged };
+              });
+            }
+          } catch {}
         },
-      });
-      if (!res.ok) return;
-      const resData = await res.json();
-      if (resData?.success && Array.isArray(resData.holidays)) {
-        const dbHolidays: Holiday[] = resData.holidays.map((h: any) => ({
-          id: h.holidayId || h.id || h._id || `HOL-${Date.now()}`,
-          name: h.name,
-          date: h.date,
-          type: h.type || "Public",
-          branches: h.branches || "All",
-          description: h.description || undefined,
-        }));
-        setData((d) => ({ ...d, holidays: dbHolidays }));
-      }
-    } catch {}
-  }, [session]);
+        force
+      );
+    },
+    [session, runDedupedSync]
+  );
 
-  const syncShiftsAsync = useCallback(async () => {
-    if (!session) return;
-    try {
-      const res = await fetch("/api/shifts", {
-        cache: "no-store",
-        headers: {
-          "x-user-role": session.role,
-          "x-user-id": session.userId,
+  const syncAssetsAsync = useCallback(
+    (force = false) => {
+      if (!session) return Promise.resolve();
+      return runDedupedSync(
+        "assets",
+        async () => {
+          try {
+            const res = await fetch("/api/assets", { cache: "no-store" });
+            if (!res.ok) return;
+            const resData = await res.json();
+            if (resData?.success && Array.isArray(resData.assets)) {
+              const dbAssets: Asset[] = resData.assets.map(mapApiAsset);
+              setData((d) => ({ ...d, assets: dbAssets }));
+            }
+          } catch {}
         },
-      });
-      if (!res.ok) return;
-      const resData = await res.json();
-      if (resData?.success && Array.isArray(resData.shifts) && resData.shifts.length > 0) {
-        setData((d) => ({ ...d, shifts: resData.shifts }));
-      }
-    } catch {}
-  }, [session]);
+        force
+      );
+    },
+    [session, runDedupedSync]
+  );
 
-  const syncResignationsAsync = useCallback(async () => {
-    if (!session) return;
-    try {
-      const res = await fetch("/api/resignations", {
-        cache: "no-store",
-        headers: actorHeaders(session),
-      });
-      if (!res.ok) return;
-      const resData = await res.json();
-      if (resData?.success && Array.isArray(resData.resignations)) {
-        setData((d) => ({ ...d, resignations: resData.resignations }));
-      }
-    } catch {}
-  }, [session, actorHeaders]);
+  const syncHolidaysAsync = useCallback(
+    (force = false) => {
+      if (!session) return Promise.resolve();
+      return runDedupedSync(
+        "holidays",
+        async () => {
+          try {
+            const res = await fetch("/api/holidays", {
+              cache: "no-store",
+              headers: {
+                "x-user-role": session.role,
+                "x-user-id": session.userId,
+              },
+            });
+            if (!res.ok) return;
+            const resData = await res.json();
+            if (resData?.success && Array.isArray(resData.holidays)) {
+              const dbHolidays: Holiday[] = resData.holidays.map((h: any) => ({
+                id: h.holidayId || h.id || h._id || `HOL-${Date.now()}`,
+                name: h.name,
+                date: h.date,
+                type: h.type || "Public",
+                branches: h.branches || "All",
+                description: h.description || undefined,
+              }));
+              setData((d) => ({ ...d, holidays: dbHolidays }));
+            }
+          } catch {}
+        },
+        force
+      );
+    },
+    [session, runDedupedSync]
+  );
 
-  const syncEmployeesAsync = useCallback(async () => {
-    if (!session) return;
-    try {
-      const res = await fetch("/api/employees", { cache: "no-store", headers: actorHeaders(session) });
+  const syncShiftsAsync = useCallback(
+    (force = false) => {
+      if (!session) return Promise.resolve();
+      return runDedupedSync(
+        "shifts",
+        async () => {
+          try {
+            const res = await fetch("/api/shifts", {
+              cache: "no-store",
+              headers: {
+                "x-user-role": session.role,
+                "x-user-id": session.userId,
+              },
+            });
+            if (!res.ok) return;
+            const resData = await res.json();
+            if (resData?.success && Array.isArray(resData.shifts) && resData.shifts.length > 0) {
+              setData((d) => ({ ...d, shifts: resData.shifts }));
+            }
+          } catch {}
+        },
+        force
+      );
+    },
+    [session, runDedupedSync]
+  );
+
+  const syncResignationsAsync = useCallback(
+    (force = false) => {
+      if (!session) return Promise.resolve();
+      return runDedupedSync(
+        "resignations",
+        async () => {
+          try {
+            const res = await fetch("/api/resignations", {
+              cache: "no-store",
+              headers: actorHeaders(session),
+            });
+            if (!res.ok) return;
+            const resData = await res.json();
+            if (resData?.success && Array.isArray(resData.resignations)) {
+              setData((d) => ({ ...d, resignations: resData.resignations }));
+            }
+          } catch {}
+        },
+        force
+      );
+    },
+    [session, actorHeaders, runDedupedSync]
+  );
+
+  const syncEmployeesAsync = useCallback(
+    (force = false) => {
+      if (!session) return Promise.resolve();
+      return runDedupedSync(
+        "employees",
+        async () => {
+          try {
+            const res = await fetch("/api/employees", { cache: "no-store", headers: actorHeaders(session) });
       if (!res.ok) return;
       const resData = await res.json();
       if (resData?.success && Array.isArray(resData.employees)) {
@@ -777,72 +880,91 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
       }
     } catch {}
-  }, [session]);
+        },
+        force
+      );
+    },
+    [session, actorHeaders, runDedupedSync]
+  );
 
-  const syncAttendanceAsync = useCallback(async () => {
-    try {
-      const res = await fetch("/api/attendance?all=true", {
-        cache: "no-store",
-        headers: session
-          ? {
-              "x-user-role": session.role,
-              "x-user-id": session.userId,
-              ...(session.employeeId ? { "x-employee-id": session.employeeId } : {}),
+  const syncAttendanceAsync = useCallback(
+    (force = false) =>
+      runDedupedSync(
+        "attendance",
+        async () => {
+          try {
+            const res = await fetch("/api/attendance?all=true", {
+              cache: "no-store",
+              headers: session
+                ? {
+                    "x-user-role": session.role,
+                    "x-user-id": session.userId,
+                    ...(session.employeeId ? { "x-employee-id": session.employeeId } : {}),
+                  }
+                : undefined,
+            });
+            if (!res.ok) return;
+            const resData = await res.json();
+            if (resData?.success && Array.isArray(resData.records)) {
+              setData((d) => ({
+                ...d,
+                attendance: resData.records,
+                ...(Array.isArray(resData.corrections) ? { corrections: resData.corrections } : {}),
+              }));
             }
-          : undefined,
-      });
-      if (!res.ok) return;
-      const resData = await res.json();
-      if (resData?.success && Array.isArray(resData.records)) {
-        setData((d) => ({
-          ...d,
-          attendance: resData.records,
-          ...(Array.isArray(resData.corrections) ? { corrections: resData.corrections } : {}),
-        }));
-      }
-    } catch {
-      // keep existing cached attendance
-    } finally {
-      setAttendanceSynced(true);
-    }
-  }, [session]);
+          } catch {
+            // keep existing cached attendance
+          } finally {
+            setAttendanceSynced(true);
+          }
+        },
+        force
+      ),
+    [session, runDedupedSync]
+  );
 
   const fetchMonthlyConfirmationsAsync = useCallback(
-    async (period?: string) => {
-      if (!session) return;
-      try {
-        const targetPeriod =
-          period ||
-          (() => {
-            try {
-              return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).slice(0, 7);
-            } catch {
-              return new Date().toISOString().slice(0, 7);
-            }
-          })();
-        const res = await fetch(
-          `/api/attendance/confirm?period=${encodeURIComponent(targetPeriod)}`,
-          {
-            cache: "no-store",
-            headers: actorHeaders(session),
+    (period?: string, force = false) => {
+      if (!session) return Promise.resolve();
+      const targetPeriod =
+        period ||
+        (() => {
+          try {
+            return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).slice(0, 7);
+          } catch {
+            return new Date().toISOString().slice(0, 7);
           }
-        );
-        if (!res.ok) return;
-        const resData = await res.json();
-        if (resData?.success && Array.isArray(resData.confirmations)) {
-          setData((d) => {
-            const others = (d.monthlyConfirmations || []).filter(
-              (c) => c.period !== resData.period
+        })();
+      return runDedupedSync(
+        `confirmations:${targetPeriod}`,
+        async () => {
+          try {
+            const res = await fetch(
+              `/api/attendance/confirm?period=${encodeURIComponent(targetPeriod)}`,
+              {
+                cache: "no-store",
+                headers: actorHeaders(session),
+              }
             );
-            return {
-              ...d,
-              monthlyConfirmations: [...others, ...resData.confirmations],
-            };
-          });
-        }
-      } catch {}
+            if (!res.ok) return;
+            const resData = await res.json();
+            if (resData?.success && Array.isArray(resData.confirmations)) {
+              setData((d) => {
+                const others = (d.monthlyConfirmations || []).filter(
+                  (c) => c.period !== resData.period
+                );
+                return {
+                  ...d,
+                  monthlyConfirmations: [...others, ...resData.confirmations],
+                };
+              });
+            }
+          } catch {}
+        },
+        force
+      );
     },
-    [session, actorHeaders]
+    [session, actorHeaders, runDedupedSync]
   );
 
   useEffect(() => {
@@ -1067,6 +1189,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       refreshAssets: syncAssetsAsync,
       refreshHolidays: syncHolidaysAsync,
       signIn: (role, details) => {
+        lastSyncAtRef.current = {};
         const origRole = (details?.originalRole || role) as Role;
         const origUserId = details?.originalUserId || details?.userId || details?.employeeId || DEMO_EMPLOYEES[role];
         const origName = details?.originalName || details?.name;
@@ -1082,6 +1205,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
       },
       signOut: () => {
+        lastSyncAtRef.current = {};
         setAttendanceSynced(false);
         setSession(null);
         try {
@@ -1095,6 +1219,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         } catch {}
       },
       switchRole: (role, targetUser) => {
+        lastSyncAtRef.current = {};
         setSession((prev) => {
           const origRole = prev?.originalRole || prev?.role || "super_admin";
           const origUserId = prev?.originalUserId || prev?.userId || "ADM-001";
@@ -1244,7 +1369,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 ),
               }));
             }
-            syncAttendanceAsync();
+            syncAttendanceAsync(true);
           })
           .catch(() => {});
       },
@@ -1283,7 +1408,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             if (resData?.success && Array.isArray(resData.records)) {
               setData((d) => ({ ...d, attendance: resData.records }));
             }
-            syncAttendanceAsync();
+            syncAttendanceAsync(true);
           })
           .catch(() => {});
       },
@@ -1467,8 +1592,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!res.ok || !resData?.success) {
             return { ok: false, error: resData?.error || "Failed to add holiday." };
           }
-          await syncHolidaysAsync();
-          syncNotificationsAsync().catch(() => {});
+          await syncHolidaysAsync(true);
+          syncNotificationsAsync(true).catch(() => {});
           audit({ user: session ? nameOf(data, session.userId) : "Admin", action: "Added company holiday", module: "Holidays", record: h.name, outcome: "Success" });
           return { ok: true };
         } catch {
@@ -1488,7 +1613,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!res.ok || !resData?.success) {
             return { ok: false, error: resData?.error || "Failed to delete holiday." };
           }
-          await syncHolidaysAsync();
+          await syncHolidaysAsync(true);
           audit({ user: session ? nameOf(data, session.userId) : "Admin", action: "Removed company holiday", module: "Holidays", record: id, outcome: "Success" });
           return { ok: true };
         } catch {
@@ -1538,8 +1663,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             outcome: "Success",
           });
           await Promise.all([
-            fetchLeavesAsync(),
-            ...(resData.autoApproved ? [syncAttendanceAsync()] : []),
+            fetchLeavesAsync(true),
+            ...(resData.autoApproved ? [syncAttendanceAsync(true)] : []),
           ]);
           return { ok: true, autoApproved: Boolean(resData.autoApproved) };
         } catch (err: any) {
@@ -1590,7 +1715,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           },
           body: JSON.stringify({ leaveId: id, decision, note }),
         })
-          .then(() => Promise.all([fetchLeavesAsync(), syncAttendanceAsync()]))
+          .then(() => Promise.all([fetchLeavesAsync(true), syncAttendanceAsync(true)]))
           .catch((err) => {
             console.error("Failed to persist leave decision:", err);
           });
@@ -1604,7 +1729,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           method: "DELETE",
           headers: actorHeaders(session),
         })
-          .then(() => fetchLeavesAsync())
+          .then(() => fetchLeavesAsync(true))
           .catch((err) => {
             console.error("Failed to delete leave on server:", err);
           });
@@ -1634,7 +1759,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!res.ok || !resData?.success) {
             return { ok: false, error: resData?.error || "Failed to request Comp-Off." };
           }
-          await fetchCompOffsAsync();
+          await fetchCompOffsAsync(true);
           audit({
             user: session ? nameOf(data, session.userId) : "Employee",
             action: "Requested Comp-Off credit",
@@ -1661,7 +1786,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!res.ok || !resData?.success) {
             return { ok: false, error: resData?.error || `Failed to ${decision.toLowerCase()} Comp-Off.` };
           }
-          await Promise.all([fetchCompOffsAsync(), fetchLeavesAsync()]);
+          await Promise.all([fetchCompOffsAsync(true), fetchLeavesAsync(true)]);
           audit({
             user: session ? nameOf(data, session.userId) : "Admin",
             action: `Comp-Off ${decision}`,
@@ -1749,7 +1874,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               setPendingDocumentsCount((c) => c + 1);
             }
           }
-          syncDocumentsAsync().catch(() => {});
+          syncDocumentsAsync(true, true).catch(() => {});
 
           audit({
             user: session ? nameOf(data, session.userId) : "Demo",
@@ -1779,7 +1904,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               action: status === "Verified" ? "approve" : "reject",
             }),
           });
-          await syncDocumentsAsync();
+          await syncDocumentsAsync(true, true);
         } catch {}
         const doc = data.documents.find((x) => x.id === id);
         audit({
@@ -1813,7 +1938,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               documents: d.documents.map((x) => (x.id === id || x.id === updated.id ? updated : x)),
             }));
           }
-          await Promise.all([syncDocumentsAsync(), syncNotificationsAsync()]);
+          await Promise.all([syncDocumentsAsync(true, true), syncNotificationsAsync(true)]);
           return { ok: true };
         } catch {
           return { ok: false, error: "Network error while confirming letter terms." };
@@ -1833,7 +1958,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!res.ok || !resData?.success) {
             return { ok: false, error: resData?.error || "Failed to generate letters." };
           }
-          await syncDocumentsAsync();
+          await syncDocumentsAsync(true, true);
           return { ok: true, created: resData.created ?? 0 };
         } catch {
           return { ok: false, error: "Network error while generating onboarding letters." };
@@ -2029,7 +2154,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             const mapped = mapApiAsset(resData.asset);
             setData((d) => ({ ...d, assets: [mapped, ...d.assets.filter((x) => x.id !== mapped.id)] }));
           } else {
-            await syncAssetsAsync();
+            await syncAssetsAsync(true);
           }
           audit({ user: session ? nameOf(data, session.userId) : "Admin", action: "Added asset", module: "Assets", record: a.name, outcome: "Success" });
           return { ok: true };
@@ -2056,7 +2181,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!res.ok || !resData?.success) {
             return { ok: false, error: resData?.error || "Failed to assign asset." };
           }
-          await syncAssetsAsync();
+          await syncAssetsAsync(true);
           audit({
             user: session ? nameOf(data, session.userId) : "Admin",
             action: "Assigned asset (Pending employee approval)",
@@ -2088,7 +2213,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!res.ok || !resData?.success) {
             return { ok: false, error: resData?.error || "Failed to return asset." };
           }
-          await syncAssetsAsync();
+          await syncAssetsAsync(true);
           audit({ user: session ? nameOf(data, session.userId) : "Admin", action: "Returned asset", module: "Assets", record: id, outcome: "Success" });
           return { ok: true };
         } catch {
@@ -2111,7 +2236,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!res.ok || !resData?.success) {
             return { ok: false, error: resData?.error || "Failed to approve asset." };
           }
-          await syncAssetsAsync();
+          await syncAssetsAsync(true);
           audit({
             user: session ? nameOf(data, session.userId) : "Employee",
             action: "Approved asset & accepted GVK terms",
@@ -2139,7 +2264,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!res.ok || !resData?.success) {
             return { ok: false, error: resData?.error || "Failed to decline asset." };
           }
-          await syncAssetsAsync();
+          await syncAssetsAsync(true);
           audit({
             user: session ? nameOf(data, session.userId) : "Employee",
             action: "Declined asset assignment",
@@ -2215,9 +2340,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             ),
           }));
           Promise.all([
-            syncResignationsAsync(),
-            syncEmployeesAsync(),
-            syncNotificationsAsync(),
+            syncResignationsAsync(true),
+            syncEmployeesAsync(true),
+            syncNotificationsAsync(true),
           ]).catch(() => {});
           audit({
             user: session ? nameOf(data, session.userId) : "Demo",
@@ -2260,10 +2385,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             ),
           }));
           await Promise.all([
-            syncResignationsAsync(),
-            syncEmployeesAsync(),
-            syncDocumentsAsync(),
-            syncNotificationsAsync(),
+            syncResignationsAsync(true),
+            syncEmployeesAsync(true),
+            syncDocumentsAsync(true, true),
+            syncNotificationsAsync(true),
           ]);
           audit({
             user: session ? nameOf(data, session.userId) : "HR Admin",

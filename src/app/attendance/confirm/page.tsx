@@ -333,7 +333,7 @@ export default function ConfirmAttendancePage() {
                 disabled={refreshing}
                 onClick={async () => {
                   setRefreshing(true);
-                  await Promise.all([refreshAttendance(), refreshMonthlyConfirmations(activeMonth)]);
+                  await Promise.all([refreshAttendance(true), refreshMonthlyConfirmations(activeMonth, true)]);
                   toast.success("Monthly calendar & confirmations synchronized");
                   setRefreshing(false);
                 }}

@@ -176,7 +176,7 @@ export default function AttendancePage() {
   const handleCloudSync = async () => {
     try {
       setCloudSyncing(true);
-      toast.loading("Sending ADMS Cloud Sync command to eSSL K30 Pro (waiting up to 20s)...", { id: "cloud-sync" });
+      toast.loading("Running on-demand Cloud Sync from eSSL K30 Pro...", { id: "cloud-sync" });
       const res = await fetch("/api/attendance", {
         method: "POST",
         headers: {
@@ -192,7 +192,7 @@ export default function AttendancePage() {
       if (res.ok && json.success) {
         toast.success(json.message || "Cloud Sync complete!", { id: "cloud-sync" });
       } else {
-        toast.warning(json.message || json.error || "Cloud Sync timed out waiting for terminal.", {
+        toast.warning(json.message || json.error || "Manual Cloud Sync queued.", {
           id: "cloud-sync",
           duration: 6000,
         });

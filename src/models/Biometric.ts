@@ -22,6 +22,7 @@ export interface IBiometricDevice extends Document {
   completedAdmsCommandId?: string;
   admsLastBatchCount?: number;
   admsLastIngestAt?: Date;
+  admsPollingMode?: string;
   admsDebugLogs?: string[];
 }
 
@@ -52,6 +53,7 @@ const BiometricDeviceSchema = new Schema<IBiometricDevice>(
     completedAdmsCommandId: { type: String },
     admsLastBatchCount: { type: Number, default: 0 },
     admsLastIngestAt: { type: Date },
+    admsPollingMode: { type: String },
     admsDebugLogs: { type: [String], default: [] },
   },
   { timestamps: true }

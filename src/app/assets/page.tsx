@@ -180,7 +180,7 @@ function AssetsPageInner() {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await refreshAssets();
+    await refreshAssets(true);
     toast.success("Assets synchronized with database");
     setRefreshing(false);
   };

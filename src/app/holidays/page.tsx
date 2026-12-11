@@ -152,7 +152,7 @@ export default function HolidaysPage() {
 
   const handleRefresh = async () => {
     setRefreshing(true);
-    await refreshHolidays();
+    await refreshHolidays(true);
     toast.success("Holiday calendar synced with database");
     setRefreshing(false);
   };

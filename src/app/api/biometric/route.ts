@@ -8,12 +8,12 @@ import {
   reconcileEmployeePunches,
   syncLiveBiometricHardware,
   dispatchBiometricSyncThroughBridge,
-  triggerAdmsCloudSync,
+  executeManualCloudSync,
 } from "@/lib/biometric-sync";
 import ZKLib from "node-zklib";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 30;
 
 export async function GET(req: NextRequest) {
   try {
@@ -103,13 +103,17 @@ export async function POST(req: NextRequest) {
       if (!conn) {
         return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
       }
-      const cloudRes = await triggerAdmsCloudSync({ timeoutMs: 50000 });
+      const cloudRes = await executeManualCloudSync({
+        requestedBy: actor?.name || "Cloud Sync",
+        bridgeTimeoutMs: 9000,
+      });
       return NextResponse.json({
         success: cloudRes.reached,
         status: cloudRes.reached ? "Online" : "Sync Pending",
+        syncedFrom: cloudRes.syncedFrom,
         message: cloudRes.reached
-          ? `Cloud Sync complete: ${cloudRes.processed} punch(es) received from eSSL K30 Pro (${cloudRes.updatedRecords} records updated).`
-          : cloudRes.error || "Cloud Sync queued; waiting for terminal poll.",
+          ? `Cloud Sync complete: Fetched ${cloudRes.processed} punch(es) from eSSL K30 Pro (${cloudRes.updatedRecords} records updated).`
+          : cloudRes.error || "Manual Cloud Sync queued.",
         stats: {
           logCount: cloudRes.processed,
           updatedRecords: cloudRes.updatedRecords,

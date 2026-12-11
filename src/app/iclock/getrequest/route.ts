@@ -16,7 +16,8 @@ function plainText(body: string) {
 
 /**
  * Lightweight eSSL / ZKTeco ADMS command poll (`GET /iclock/getrequest?SN=<serial>`).
- * Avoids importing node-zklib/heavy models and limits DB writes to once per 15 min when idle.
+ * Automatic periodic polling is disabled; pushes SET OPTION Delay=86400 once if a device
+ * still carries an older fast-polling interval in RAM, and limits idle DB writes to 1/hour.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
     if (conn) {
       const filter = sn ? { $or: [{ serialNumber: sn }, { deviceId: "DEV-01" }] } : { deviceId: "DEV-01" };
       const existing: any = await BiometricDevice.findOne(filter)
-        .select("_id pendingAdmsCommand lastSync serialNumber")
+        .select("_id pendingAdmsCommand lastSync serialNumber admsPollingMode")
         .sort({ serialNumber: -1 })
         .lean();
 
@@ -38,6 +39,7 @@ export async function GET(req: NextRequest) {
               $set: {
                 status: "Online",
                 lastSync: new Date(),
+                admsPollingMode: "manual",
                 ...(sn ? { serialNumber: sn } : {}),
               },
               $unset: { pendingAdmsCommand: "" },
@@ -48,8 +50,24 @@ export async function GET(req: NextRequest) {
           }
         }
 
+        // Disable automatic fast-polling in live terminal RAM once without requiring a device reboot
+        if (existing.admsPollingMode !== "manual") {
+          await BiometricDevice.updateOne(
+            { _id: existing._id },
+            {
+              $set: {
+                admsPollingMode: "manual",
+                status: "Online",
+                lastSync: new Date(),
+                ...(sn ? { serialNumber: sn } : {}),
+              },
+            }
+          );
+          return plainText("C:9001:SET OPTION Delay=86400\tErrorDelay=3600\tTransInterval=0\tRealtime=0");
+        }
+
         const lastSyncMs = existing.lastSync ? new Date(existing.lastSync).getTime() : 0;
-        if (!lastSyncMs || Date.now() - lastSyncMs > 900_000 || (sn && existing.serialNumber !== sn)) {
+        if (!lastSyncMs || Date.now() - lastSyncMs > 3_600_000 || (sn && existing.serialNumber !== sn)) {
           await BiometricDevice.updateOne(
             { _id: existing._id },
             { $set: { status: "Online", lastSync: new Date(), ...(sn ? { serialNumber: sn } : {}) } }
