@@ -789,8 +789,8 @@ export async function touchAdmsDeviceHeartbeat(
     /^\d{8,}$/.test(attStamp);
 
   if (dev) {
-    const staleSync = !dev.lastSync || Date.now() - new Date(dev.lastSync).getTime() > 120_000;
-    const needsWrite = Boolean(isValidAttStamp || extraSet || staleSync || sn);
+    const staleSync = !dev.lastSync || Date.now() - new Date(dev.lastSync).getTime() > 900_000;
+    const needsWrite = Boolean(isValidAttStamp || extraSet || staleSync || (sn && (dev as any).serialNumber !== sn));
     if (needsWrite) {
       const updateFields: Record<string, any> = {
         status: "Online",
@@ -1169,7 +1169,7 @@ export async function triggerAdmsCloudSync(options?: {
   updatedRecords: number;
   error?: string;
 }> {
-  const timeoutMs = options?.timeoutMs ?? 21000;
+  const timeoutMs = options?.timeoutMs ?? 50000;
   const todayIst = getISTDateComponents(new Date()).dateStr;
   const endDate = options?.endDate || todayIst;
   const startBase = new Date(`${endDate}T00:00:00Z`);
@@ -1201,7 +1201,7 @@ export async function triggerAdmsCloudSync(options?: {
 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 600));
+    await new Promise((r) => setTimeout(r, 1500));
     const latest = await BiometricDevice.findById(dev._id)
       .select("completedAdmsCommandId admsLastIngestAt admsLastBatchCount")
       .lean();
@@ -1212,7 +1212,10 @@ export async function triggerAdmsCloudSync(options?: {
       latest.admsLastIngestAt && new Date(latest.admsLastIngestAt).getTime() >= startedAt.getTime();
 
     if (cmdCompleted) {
-      const reconciled = await reconcileAllActiveMappings();
+      const hasUnresolved = await UnmappedPunch.exists({ resolved: false });
+      const reconciled = hasUnresolved
+        ? await reconcileAllActiveMappings()
+        : { processedPunches: 0, updatedRecords: latest.admsLastBatchCount || 0 };
       return {
         reached: true,
         processed: latest.admsLastBatchCount || 0,
@@ -1226,7 +1229,10 @@ export async function triggerAdmsCloudSync(options?: {
       const settled = await BiometricDevice.findById(dev._id)
         .select("admsLastBatchCount")
         .lean();
-      const reconciled = await reconcileAllActiveMappings();
+      const hasUnresolved = await UnmappedPunch.exists({ resolved: false });
+      const reconciled = hasUnresolved
+        ? await reconcileAllActiveMappings()
+        : { processedPunches: 0, updatedRecords: settled?.admsLastBatchCount || latest.admsLastBatchCount || 0 };
       return {
         reached: true,
         processed: settled?.admsLastBatchCount || latest.admsLastBatchCount || 0,
@@ -1239,6 +1245,6 @@ export async function triggerAdmsCloudSync(options?: {
     reached: false,
     processed: 0,
     updatedRecords: 0,
-    error: "Cloud Sync command queued, but the K30 Pro did not push within 21s. Ensure the terminal is online and retry.",
+    error: "Cloud Sync command queued, but the K30 Pro did not push within 50s. Ensure the terminal is online and retry.",
   };
 }

@@ -62,6 +62,7 @@ export default function AttendancePage() {
   const {
     data,
     session,
+    attendanceSynced,
     advanceAttendance,
     disputeAttendance,
     bulkConfirmAttendance,
@@ -117,8 +118,10 @@ export default function AttendancePage() {
   }, [session, setAttendanceRecords]);
 
   useEffect(() => {
-    loadAttendance();
-  }, [loadAttendance]);
+    if (!attendanceSynced) {
+      loadAttendance();
+    }
+  }, [attendanceSynced, loadAttendance]);
 
   const handleSyncBiometric = async () => {
     try {

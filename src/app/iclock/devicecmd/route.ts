@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
-import { recordAdmsCommandCompletion } from "@/lib/biometric-sync";
+import { BiometricDevice } from "@/models/Biometric";
 
 export const dynamic = "force-dynamic";
 
@@ -15,8 +15,7 @@ function okText() {
 }
 
 /**
- * eSSL / ZKTeco ADMS command acknowledgement endpoint:
- * POST /iclock/devicecmd?SN=<serial>
+ * Lightweight eSSL / ZKTeco ADMS command acknowledgement endpoint (`POST /iclock/devicecmd?SN=<serial>`).
  */
 export async function POST(req: NextRequest) {
   try {
@@ -27,7 +26,15 @@ export async function POST(req: NextRequest) {
     const cmdId = idMatch?.[1] || null;
     const conn = await connectToDatabase();
     if (conn) {
-      await recordAdmsCommandCompletion(sn || null, cmdId);
+      const filter = sn ? { $or: [{ serialNumber: sn }, { deviceId: "DEV-01" }] } : { deviceId: "DEV-01" };
+      await BiometricDevice.updateOne(filter, {
+        $set: {
+          status: "Online",
+          lastSync: new Date(),
+          ...(sn ? { serialNumber: sn } : {}),
+          ...(cmdId ? { completedAdmsCommandId: cmdId } : {}),
+        },
+      });
     }
   } catch (err) {
     console.error("[ADMS POST /iclock/devicecmd error]", err);

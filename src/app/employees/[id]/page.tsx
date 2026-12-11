@@ -41,7 +41,7 @@ export default function EmployeeDetailPage() {
   const params = useParams();
   const router = useRouter();
   const id = params?.id as string;
-  const { data, session, updateEmployee, setAttendanceRecords, refreshEmployees } = useStore();
+  const { data, session, attendanceSynced, updateEmployee, setAttendanceRecords, refreshEmployees } = useStore();
   const { isAdmin, isManager, isEmployee, uid, inScope } = useScope();
   const isSuperAdmin = session?.role === "super_admin";
   const [tab, setTab] = useState("overview");
@@ -51,6 +51,7 @@ export default function EmployeeDetailPage() {
   const [isResending, setIsResending] = useState(false);
 
   useEffect(() => {
+    if (attendanceSynced) return;
     fetch("/api/attendance?all=true", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((resData) => {
@@ -59,7 +60,7 @@ export default function EmployeeDetailPage() {
         }
       })
       .catch((err) => console.warn("Failed to load attendance in employee profile:", err));
-  }, [setAttendanceRecords]);
+  }, [attendanceSynced, setAttendanceRecords]);
 
   const e = data.employees.find((x) => x.id === id);
 

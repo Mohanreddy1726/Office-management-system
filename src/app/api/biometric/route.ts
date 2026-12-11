@@ -13,7 +13,7 @@ import {
 import ZKLib from "node-zklib";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   try {
@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
       if (!conn) {
         return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
       }
-      const cloudRes = await triggerAdmsCloudSync({ timeoutMs: 21000 });
+      const cloudRes = await triggerAdmsCloudSync({ timeoutMs: 50000 });
       return NextResponse.json({
         success: cloudRes.reached,
         status: cloudRes.reached ? "Online" : "Sync Pending",

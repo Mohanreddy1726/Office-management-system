@@ -93,7 +93,7 @@ export interface Store {
   decideReimbursement: (id: string, status: Reimbursement["status"], note?: string) => void;
   // documents
   pendingDocumentsCount: number;
-  refreshDocuments: () => Promise<void>;
+  refreshDocuments: (full?: boolean) => Promise<void>;
   addDocument: (d: Omit<DocumentRecord, "id" | "version">) => Promise<{ ok: boolean; error?: string; status?: DocumentRecord["status"] }>;
   decideDocument: (id: string, status: DocumentRecord["status"]) => Promise<void>;
   acceptOnboardingLetter: (id: string, signatureName?: string) => Promise<{ ok: boolean; error?: string }>;
@@ -588,26 +588,41 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch {}
   }, [session]);
 
-  const syncDocumentsAsync = useCallback(async () => {
-    if (!session) return;
-    try {
-      const res = await fetch("/api/documents", { cache: "no-store" });
-      if (!res.ok) return;
-      const resData = await res.json();
-      if (resData?.success && Array.isArray(resData.documents)) {
-        const dbDocs = resData.documents
-          .map(mapApiDocument)
-          .filter((x: DocumentRecord | null): x is DocumentRecord => x !== null);
-        const derivedPending = dbDocs.filter(
-          (x: DocumentRecord) =>
-            x.status === "Pending Verification" ||
-            (session?.role === "employee" && x.status === "Pending Acceptance")
-        ).length;
-        setPendingDocumentsCount(typeof resData.pendingCount === "number" ? resData.pendingCount : derivedPending);
-        setData((d) => ({ ...d, documents: dbDocs }));
-      }
-    } catch {}
-  }, [session]);
+  const syncDocumentsAsync = useCallback(
+    async (full = true) => {
+      if (!session) return;
+      try {
+        const res = await fetch(full ? "/api/documents" : "/api/documents?summary=1", {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const resData = await res.json();
+        if (resData?.success && Array.isArray(resData.documents)) {
+          const dbDocs = resData.documents
+            .map(mapApiDocument)
+            .filter((x: DocumentRecord | null): x is DocumentRecord => x !== null);
+          const derivedPending = dbDocs.filter(
+            (x: DocumentRecord) =>
+              x.status === "Pending Verification" ||
+              (session?.role === "employee" && x.status === "Pending Acceptance")
+          ).length;
+          setPendingDocumentsCount(typeof resData.pendingCount === "number" ? resData.pendingCount : derivedPending);
+          setData((d) => {
+            if (full) return { ...d, documents: dbDocs };
+            const prevFileById = new Map(
+              d.documents.filter((p) => Boolean(p.fileUrl)).map((p) => [p.id, p.fileUrl])
+            );
+            const merged = dbDocs.map((doc: DocumentRecord) => ({
+              ...doc,
+              fileUrl: doc.fileUrl || prevFileById.get(doc.id),
+            }));
+            return { ...d, documents: merged };
+          });
+        }
+      } catch {}
+    },
+    [session]
+  );
 
   const syncAssetsAsync = useCallback(async () => {
     if (!session) return;
@@ -926,7 +941,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       fetchCompOffsAsync();
       syncNotifications();
       syncAssetsAsync();
-      syncDocumentsAsync();
+      syncDocumentsAsync(false);
       syncHolidaysAsync();
       syncShiftsAsync();
       syncResignationsAsync();
@@ -965,6 +980,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const setAttendanceRecords = useCallback((records: AttendanceRecord[]) => {
     setData((d) => ({ ...d, attendance: records }));
+  }, []);
+
+  const setPref = useCallback((patch: Partial<Prefs>) => {
+    setPrefs((p) => ({ ...p, ...patch }));
+  }, []);
+
+  const setBiometricSnapshot = useCallback(
+    (payload: {
+      devices?: BiometricDevice[];
+      mappings?: BiometricMapping[];
+      unmappedIds?: UnmappedBiometricId[];
+    }) => {
+      setData((d) => ({
+        ...d,
+        devices: payload.devices ?? d.devices,
+        mappings: payload.mappings ?? d.mappings,
+        unmappedIds: payload.unmappedIds ?? d.unmappedIds,
+      }));
+    },
+    []
+  );
+
+  const setLeaveRecords = useCallback((records: LeaveRequest[]) => {
+    setData((d) => ({ ...d, leaves: records }));
+  }, []);
+
+  const setMailRecords = useCallback((records: MailEntry[]) => {
+    setData((d) => ({ ...d, mail: records }));
   }, []);
 
   const store = useMemo<Store>(() => {
@@ -1108,7 +1151,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           };
         });
       },
-      setPref: (patch) => setPrefs((p) => ({ ...p, ...patch })),
+      setPref,
       resetDemo: () => {
         if (typeof window !== "undefined") {
           window.localStorage.removeItem(KEY);
@@ -1288,14 +1331,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         audit({ user: session ? nameOf(data, session.userId) : "Demo", action: "Mapped biometric ID", module: "Biometric", record: `${nameOf(data, m.employeeId)} → ${m.biometricId}`, outcome: "Success" });
         return "ok";
       },
-      setBiometricSnapshot: (payload) => {
-        setData((d) => ({
-          ...d,
-          devices: payload.devices ?? d.devices,
-          mappings: payload.mappings ?? d.mappings,
-          unmappedIds: payload.unmappedIds ?? d.unmappedIds,
-        }));
-      },
+      setBiometricSnapshot,
       addShift: (sh) => {
         const newId = `SH-${Date.now()}`;
         setData((d) => ({ ...d, shifts: [...d.shifts, { ...sh, id: newId }] }));
@@ -1582,9 +1618,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
       },
       refreshLeaves: fetchLeavesAsync,
-      setLeaveRecords: (records) => {
-        setData((d) => ({ ...d, leaves: records }));
-      },
+      setLeaveRecords,
       refreshCompOffs: fetchCompOffsAsync,
       requestCompOff: async (payload) => {
         try {
@@ -1846,9 +1880,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           body: JSON.stringify({ id, patch, event }),
         }).catch(() => {});
       },
-      setMailRecords: (records) => {
-        setData((d) => ({ ...d, mail: records }));
-      },
+      setMailRecords,
       setGmail: (connected) => {
         setData((d) => ({
           ...d,
@@ -2271,7 +2303,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
     };
     return s;
-  }, [data, session, prefs, hydrated, attendanceSynced, pendingDocumentsCount, syncEmployeesAsync, syncAttendanceAsync, setAttendanceRecords, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync, syncResignationsAsync, syncNotificationsAsync, actorHeaders]);
+  }, [data, session, prefs, hydrated, attendanceSynced, pendingDocumentsCount, syncEmployeesAsync, syncAttendanceAsync, setAttendanceRecords, setPref, setBiometricSnapshot, setLeaveRecords, setMailRecords, syncDocumentsAsync, syncAssetsAsync, syncHolidaysAsync, syncResignationsAsync, syncNotificationsAsync, fetchLeavesAsync, fetchCompOffsAsync, fetchMonthlyConfirmationsAsync, syncShiftsAsync, actorHeaders]);
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
 }

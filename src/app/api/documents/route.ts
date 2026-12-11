@@ -16,10 +16,13 @@ import mongoose from "mongoose";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const session = await getCurrentUser();
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const { searchParams } = new URL(req.url);
+    const summaryOnly = searchParams.get("summary") === "1";
 
     const conn = await connectToDatabase();
     if (conn) {
@@ -33,12 +36,12 @@ export async function GET() {
           return NextResponse.json({ success: true, documents: [], pendingCount: 0 });
         }
         // Employees see their own Approved (Verified) docs plus their own Pending/Rejected submissions for tracking
-        const docs = await DocumentRecord.find({
+        const query = DocumentRecord.find({
           employeeId: empId,
           category: { $ne: "Company Policy" },
-        })
-          .sort({ createdAt: -1 })
-          .lean();
+        }).sort({ createdAt: -1 });
+        if (summaryOnly) query.select("-fileUrl");
+        const docs = await query.lean();
         const pendingCount = docs.filter(
           (d: any) =>
             d.status === "Pending" ||
@@ -49,12 +52,12 @@ export async function GET() {
       }
 
       // HR / Admin / Super Admin / Manager: all employee-attached documents (no Company Policy docs)
-      const docs = await DocumentRecord.find({
+      const query = DocumentRecord.find({
         employeeId: { $exists: true, $nin: [null, ""] },
         category: { $ne: "Company Policy" },
-      })
-        .sort({ createdAt: -1 })
-        .lean();
+      }).sort({ createdAt: -1 });
+      if (summaryOnly) query.select("-fileUrl");
+      const docs = await query.lean();
       const pendingCount = docs.filter(
         (d: any) => d.status === "Pending" || d.status === "Pending Verification"
       ).length;

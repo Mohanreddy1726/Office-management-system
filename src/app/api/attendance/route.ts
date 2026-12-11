@@ -16,7 +16,7 @@ import {
 import { classifyLoginTime, parseTimeToMinutes } from "@/lib/policies";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 function formatMinsTo12h(totalMins: number): string {
   const h24 = Math.floor(totalMins / 60) % 24;
@@ -172,10 +172,10 @@ export async function POST(req: NextRequest) {
       const cloudSyncRes = await triggerAdmsCloudSync({
         startDate,
         endDate,
-        timeoutMs: 21000,
+        timeoutMs: 50000,
       });
 
-      const rawRecords = await Attendance.find({}).sort({ date: -1, checkIn: 1 });
+      const rawRecords = await Attendance.find({}).sort({ date: -1, checkIn: 1 }).lean();
       const records = rawRecords.map(formatAttendanceRecord);
 
       return NextResponse.json({
@@ -185,7 +185,7 @@ export async function POST(req: NextRequest) {
         syncedFrom: "adms_cloud",
         message: cloudSyncRes.reached
           ? `Cloud Sync Complete: Pulled ${cloudSyncRes.processed} punch(es) from eSSL K30 Pro (${cloudSyncRes.updatedRecords} attendance record(s) reconciled).`
-          : cloudSyncRes.error || "Cloud Sync queued; K30 Pro did not push within 21s.",
+          : cloudSyncRes.error || "Cloud Sync queued; K30 Pro did not push within 50s.",
         summary: {
           processed: cloudSyncRes.processed,
           updatedRecords: cloudSyncRes.updatedRecords,

@@ -30,7 +30,7 @@ import {
 import { cn } from "@/lib/utils";
 
 export default function EmployeesPage() {
-  const { data, session, addEmployee, updateEmployee, deleteEmployee, setAttendanceRecords, refreshDocuments, refreshEmployees } = useStore();
+  const { data, session, attendanceSynced, addEmployee, updateEmployee, deleteEmployee, setAttendanceRecords, refreshDocuments, refreshEmployees } = useStore();
   const router = useRouter();
   const role = session?.role;
   const isSuperAdmin = role === "super_admin";
@@ -43,8 +43,9 @@ export default function EmployeesPage() {
     }
   }, [session, router]);
 
-  // Load latest attendance records from API on mount
+  // Load latest attendance records only if StoreProvider has not already synced them
   useEffect(() => {
+    if (attendanceSynced) return;
     fetch("/api/attendance?all=true", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((resData) => {
@@ -53,7 +54,7 @@ export default function EmployeesPage() {
         }
       })
       .catch((err) => console.warn("Failed to load attendance records:", err));
-  }, [setAttendanceRecords]);
+  }, [attendanceSynced, setAttendanceRecords]);
 
   const [q, setQ] = useState("");
   const [dept, setDept] = useState("all");
