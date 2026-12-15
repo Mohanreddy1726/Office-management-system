@@ -978,9 +978,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
 
     const syncMail = () => {
-      fetch("/api/mail", { cache: "no-store" })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((resData) => {
+      runDedupedSync("mail", async () => {
+        try {
+          const res = await fetch("/api/mail", { cache: "no-store" });
+          const resData = res.ok ? await res.json() : null;
           if (resData?.success && Array.isArray(resData.logs)) {
             const formatted: MailEntry[] = resData.logs.map((m: any) => {
               const createdDate = m.createdAt ? new Date(m.createdAt).toISOString().slice(0, 10) : (m.date || new Date().toISOString().slice(0, 10));
@@ -1013,8 +1014,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             });
             setData((d) => ({ ...d, mail: formatted }));
           }
-        })
-        .catch(() => {});
+        } catch {}
+      });
     };
 
     const syncNotifications = () => {
@@ -1022,9 +1023,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
 
     const syncAuditLogs = () => {
-      fetch("/api/audit-logs", { cache: "no-store" })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((resData) => {
+      runDedupedSync("audit-logs", async () => {
+        try {
+          const res = await fetch("/api/audit-logs", { cache: "no-store" });
+          const resData = res.ok ? await res.json() : null;
           if (resData?.success && Array.isArray(resData.logs)) {
             setData((d) => {
               const dbLogs: AuditEntry[] = resData.logs.map((l: any) => ({
@@ -1040,8 +1042,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               return { ...d, audit: dbLogs };
             });
           }
-        })
-        .catch(() => {});
+        } catch {}
+      });
     };
 
     let lastSyncAt = 0;

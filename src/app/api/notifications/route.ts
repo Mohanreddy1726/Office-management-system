@@ -58,7 +58,7 @@ export async function GET(req: NextRequest) {
         } catch {}
       }
 
-      const allNotifs = await Notification.find().sort({ createdAt: -1 }).lean();
+      const allNotifs = await Notification.find().sort({ createdAt: -1 }).limit(200).lean();
 
       const visible = allNotifs
         .filter((n: any) => {

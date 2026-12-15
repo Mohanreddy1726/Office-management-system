@@ -28,7 +28,11 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (hydrated && session) {
-      router.push("/dashboard");
+      const target =
+        session.employeeStatus === "Resigned" && session.role !== "super_admin"
+          ? "/documents"
+          : "/dashboard";
+      router.push(target);
     }
   }, [hydrated, session, router]);
 
