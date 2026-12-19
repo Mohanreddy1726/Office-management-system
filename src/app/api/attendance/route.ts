@@ -173,7 +173,7 @@ export async function POST(req: NextRequest) {
         startDate,
         endDate,
         requestedBy: actor?.name || "Cloud Sync",
-        bridgeTimeoutMs: 9000,
+        bridgeTimeoutMs: 22000,
       });
 
       const rawRecords = await Attendance.find({}).sort({ date: -1, checkIn: 1 }).lean();

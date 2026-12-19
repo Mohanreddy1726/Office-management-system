@@ -168,11 +168,33 @@ async function executeHardwareSync(overrideIp, overridePort, deviceId = "DEV-01"
   const targetPort = Number(overridePort || dev?.port || 4370);
   const commKey = Number(dev?.commKey || 0);
 
-  const zk = new ZKLib(targetIp, targetPort, 12000, 4000, commKey, "tcp");
-  await zk.createSocket();
-  const usersRes = await zk.getUsers().catch(() => null);
-  const logsRes = await zk.getAttendances();
-  await zk.disconnect();
+  let usersRes = null;
+  let logsRes = null;
+  let expectedLogCount = 0;
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const zk = new ZKLib(targetIp, targetPort, 15000, 8000, commKey, "tcp");
+    try {
+      await zk.createSocket();
+      const info = await zk.getInfo().catch(() => null);
+      expectedLogCount = Number(info?.logCounts || 0);
+      if (attempt === 1) {
+        usersRes = await zk.getUsers().catch(() => null);
+      }
+      logsRes = await zk.getAttendances();
+    } finally {
+      await zk.disconnect().catch(() => {});
+    }
+
+    const gotCount = logsRes?.data?.length || 0;
+    if (!expectedLogCount || gotCount >= Math.floor(expectedLogCount * 0.95)) {
+      break;
+    }
+    console.warn(
+      `[Bridge Retry] Attempt ${attempt} returned truncated logs (${gotCount}/${expectedLogCount}); retrying...`
+    );
+    await new Promise((r) => setTimeout(r, 800));
+  }
 
   const punches = logsRes?.data || [];
   const enrolledUsersCount = usersRes?.data?.length || dev?.enrolledUsersCount || 25;
@@ -460,6 +482,7 @@ async function processJobDoc(job) {
           summary,
           completedAt: new Date(),
         },
+        $unset: { error: "" },
       }
     );
     console.log(

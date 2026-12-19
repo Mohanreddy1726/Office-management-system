@@ -105,7 +105,7 @@ export async function POST(req: NextRequest) {
       }
       const cloudRes = await executeManualCloudSync({
         requestedBy: actor?.name || "Cloud Sync",
-        bridgeTimeoutMs: 9000,
+        bridgeTimeoutMs: 22000,
       });
       return NextResponse.json({
         success: cloudRes.reached,
