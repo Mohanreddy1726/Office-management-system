@@ -4,7 +4,7 @@ import { Employee } from "@/models/Employee";
 import { SyncJob } from "@/models/SyncJob";
 import ZKLib from "node-zklib";
 import net from "net";
-import { classifyLoginTime, parseTimeToMinutes } from "@/lib/policies";
+import { classifyLoginTime, computeWorkedMinutes, minutesToExactHours, parseTimeToMinutes } from "@/lib/policies";
 
 export function getISTDateComponents(date: Date) {
   const dateStr = date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); // YYYY-MM-DD
@@ -118,8 +118,8 @@ export function summarizeDayPunches(
   if (inDt && outDt) {
     const checkIn = getISTDateComponents(inDt).timeStr;
     const checkOut = getISTDateComponents(outDt).timeStr;
-    const rawHours = (outDt.getTime() - inDt.getTime()) / (1000 * 60 * 60);
-    const totalHours = rawHours > 0 ? Math.round(rawHours * 10) / 10 : 0;
+    const exactMins = computeWorkedMinutes(checkIn, checkOut, 0);
+    const totalHours = minutesToExactHours(exactMins);
     const loginClass = classifyLoginTime(checkIn);
     let status: "Present" | "Late" | "Half-day" =
       loginClass.status === "Half Day" ? "Half-day" : loginClass.status;

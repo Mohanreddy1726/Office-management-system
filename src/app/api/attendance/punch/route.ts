@@ -5,6 +5,7 @@ import { Employee } from "@/models/Employee";
 import { AuditLog } from "@/models/AuditLog";
 import { getCurrentUser } from "@/lib/auth";
 import { getMockStore } from "@/lib/mock-db";
+import { minutesToExactHours, parseTimeToMinutes } from "@/lib/policies";
 
 export async function POST(req: NextRequest) {
   try {
@@ -52,10 +53,11 @@ export async function POST(req: NextRequest) {
         if (!record) return NextResponse.json({ error: "No clock-in found" }, { status: 400 });
         record.checkOut = timeStr;
         if (record.checkIn) {
-          const [inH, inM] = record.checkIn.split(":").map(Number);
-          const [outH, outM] = timeStr.split(":").map(Number);
-          const diffMinutes = outH * 60 + outM - (inH * 60 + inM);
-          record.totalHours = Math.max(0, Math.round((diffMinutes / 60) * 10) / 10);
+          const inMins = parseTimeToMinutes(record.checkIn);
+          const outMins = parseTimeToMinutes(timeStr);
+          if (inMins !== null && outMins !== null && outMins > inMins) {
+            record.totalHours = minutesToExactHours(outMins - inMins);
+          }
         }
         await record.save();
       }

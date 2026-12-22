@@ -6,7 +6,7 @@ import { Holiday } from "@/models/Holiday";
 import { LeaveRequest } from "@/models/Leave";
 import { AuditLog } from "@/models/AuditLog";
 import { resolveRequestActor } from "@/lib/auth";
-import { evaluateMonthlyAttendancePolicy, classifyLoginTime } from "@/lib/policies";
+import { evaluateMonthlyAttendancePolicy, classifyLoginTime, computeWorkedMinutes } from "@/lib/policies";
 
 export const dynamic = "force-dynamic";
 
@@ -133,7 +133,7 @@ export async function POST(req: NextRequest) {
         shiftId: "SH-GEN",
         checkIn: r.checkIn || undefined,
         checkOut: r.checkOut || undefined,
-        workedMinutes: r.totalHours ? Math.round(r.totalHours * 60) : 0,
+        workedMinutes: computeWorkedMinutes(r.checkIn, r.checkOut, r.totalHours),
         lateMinutes: loginClass ? loginClass.lateMinutes : r.status === "Late" ? 15 : 0,
         status: mappedStatus,
         source: r.source || "Biometric",

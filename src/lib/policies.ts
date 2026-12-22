@@ -250,6 +250,31 @@ export function parseTimeToMinutes(str?: string): number | null {
   return h * 60 + m;
 }
 
+/**
+ * Computes exact worked minutes between checkIn and checkOut labels, falling back
+ * to stored decimal totalHours when one punch is missing.
+ */
+export function computeWorkedMinutes(
+  checkIn?: string | null,
+  checkOut?: string | null,
+  fallbackTotalHours?: number | null
+): number {
+  const inMins = parseTimeToMinutes(checkIn || undefined);
+  const outMins = parseTimeToMinutes(checkOut || undefined);
+  if (inMins !== null && outMins !== null && outMins > inMins) {
+    return outMins - inMins;
+  }
+  return fallbackTotalHours ? Math.round(fallbackTotalHours * 60) : 0;
+}
+
+/**
+ * Converts exact minutes into high-precision decimal hours (to avoid 0.1h = 6m rounding loss).
+ */
+export function minutesToExactHours(minutes: number): number {
+  if (!minutes || minutes <= 0) return 0;
+  return Math.round((minutes / 60) * 10000) / 10000;
+}
+
 export interface LoginClassification {
   tier: "on_time" | "grace" | "late" | "half_day" | "unknown";
   status: "Present" | "Late" | "Half Day";

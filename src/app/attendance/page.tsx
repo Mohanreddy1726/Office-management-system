@@ -8,7 +8,7 @@ import { DataTable, exportCsv, type Column } from "@/components/data-table";
 import { Sel, Person, useScope, useNames } from "@/components/form-bits";
 import { BRANCHES, type Branch, type AttendanceRecord, type AttendanceCorrection, type Shift, type Holiday } from "@/lib/data/types";
 import { fmtDate, attColor, initials, avatarColor } from "@/lib/format";
-import { GVK_POLICY } from "@/lib/policies";
+import { GVK_POLICY, computeWorkedMinutes } from "@/lib/policies";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -453,8 +453,9 @@ export default function AttendancePage() {
           } else if (rec.status === "Half Day") halfDayCount += 1;
           else if (rec.status === "Leave") leaveCount += 1;
           else if (rec.status === "Absent") absentCount += 1;
-          if (typeof rec.workedMinutes === "number" && rec.workedMinutes > 0) {
-            totalMins += rec.workedMinutes;
+          const mins = computeWorkedMinutes(rec.checkIn, rec.checkOut, rec.workedMinutes ? rec.workedMinutes / 60 : 0);
+          if (mins > 0) {
+            totalMins += mins;
           }
         }
         return formatCell(rec);
@@ -557,7 +558,10 @@ export default function AttendancePage() {
     {
       key: "hrs",
       header: "Worked",
-      render: (r) => (r.workedMinutes ? `${Math.floor(r.workedMinutes / 60)}h ${r.workedMinutes % 60}m` : "—"),
+      render: (r) => {
+        const mins = computeWorkedMinutes(r.checkIn, r.checkOut, r.workedMinutes ? r.workedMinutes / 60 : 0);
+        return mins ? `${Math.floor(mins / 60)}h ${mins % 60}m` : "—";
+      },
       hideOnMobile: true,
     },
     {
@@ -1257,9 +1261,14 @@ function AttendanceRecordCard({
     data.shifts.find((s) => s.name.toLowerCase().includes("general")) ||
     data.shifts[0];
 
-  const workedHours = record.workedMinutes ? (record.workedMinutes / 60).toFixed(1) : "0.0";
+  const exactWorkedMinutes = computeWorkedMinutes(
+    record.checkIn,
+    record.checkOut,
+    record.workedMinutes ? record.workedMinutes / 60 : 0
+  );
+  const workedHours = exactWorkedMinutes ? (exactWorkedMinutes / 60).toFixed(2) : "0.00";
   const targetHours = shift?.minFullDayHours || 8.5;
-  const quotaPercent = Math.min(100, Math.round((Number(workedHours) / targetHours) * 100));
+  const quotaPercent = Math.min(100, Math.round((exactWorkedMinutes / (targetHours * 60)) * 100));
 
   // Dynamically evaluate effective late minutes and status against assigned shift
   let effectiveLateMinutes = record.lateMinutes || 0;
@@ -1414,7 +1423,7 @@ function AttendanceRecordCard({
           <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-center dark:border-slate-800 dark:bg-muted/20">
             <p className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">Worked</p>
             <p className="mt-0.5 text-base font-bold text-slate-900 dark:text-white">
-              {record.workedMinutes ? `${Math.floor(record.workedMinutes / 60)}h ${record.workedMinutes % 60}m` : "0h"}
+              {exactWorkedMinutes ? `${Math.floor(exactWorkedMinutes / 60)}h ${exactWorkedMinutes % 60}m` : "0h"}
             </p>
           </div>
 
@@ -1750,7 +1759,10 @@ function MonthCalendarSection({
                     <span className="font-bold text-[12px] sm:text-[13px]">{dayNum}</span>
                     {r && (
                       <span className="hidden text-[10px] font-semibold sm:inline">
-                        {r.workedMinutes ? `${(r.workedMinutes / 60).toFixed(1)}h` : ""}
+                        {(() => {
+                          const mins = computeWorkedMinutes(r.checkIn, r.checkOut, r.workedMinutes ? r.workedMinutes / 60 : 0);
+                          return mins ? `${Math.floor(mins / 60)}h ${mins % 60}m` : "";
+                        })()}
                       </span>
                     )}
                   </div>
@@ -1897,7 +1909,10 @@ function ConfirmationCard({
         <div className="flex justify-between">
           <span className="text-muted-foreground">Total Duration:</span>
           <span className="font-semibold text-foreground">
-            {record.workedMinutes ? `${Math.floor(record.workedMinutes / 60)}h ${record.workedMinutes % 60}m` : "—"}
+            {(() => {
+              const mins = computeWorkedMinutes(record.checkIn, record.checkOut, record.workedMinutes ? record.workedMinutes / 60 : 0);
+              return mins ? `${Math.floor(mins / 60)}h ${mins % 60}m` : "—";
+            })()}
           </span>
         </div>
         {effectiveLateMinutes > 0 && (

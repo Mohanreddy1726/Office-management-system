@@ -13,7 +13,7 @@ import {
   executeManualCloudSync,
   getISTDateComponents,
 } from "@/lib/biometric-sync";
-import { classifyLoginTime, parseTimeToMinutes } from "@/lib/policies";
+import { classifyLoginTime, computeWorkedMinutes, minutesToExactHours, parseTimeToMinutes } from "@/lib/policies";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -40,7 +40,7 @@ function formatAttendanceRecord(r: any) {
     shiftId: "SH-GEN",
     checkIn: r.checkIn || undefined,
     checkOut: r.checkOut || undefined,
-    workedMinutes: r.totalHours ? Math.round(r.totalHours * 60) : 0,
+    workedMinutes: computeWorkedMinutes(r.checkIn, r.checkOut, r.totalHours),
     lateMinutes: loginClass ? loginClass.lateMinutes : r.status === "Late" ? 15 : 0,
     status: mappedStatus as any,
     source: (r.source || "Biometric") as any,
@@ -343,7 +343,7 @@ export async function POST(req: NextRequest) {
         const finalCheckOut = finalOutMins !== null ? formatMinsTo12h(finalOutMins) : null;
         const totalHours =
           finalInMins !== null && finalOutMins !== null
-            ? Math.round(((finalOutMins - finalInMins) / 60) * 10) / 10
+            ? minutesToExactHours(finalOutMins - finalInMins)
             : 0;
 
         let computedStatus: "Present" | "Late" | "Half-day" = "Present";
@@ -423,7 +423,7 @@ export async function POST(req: NextRequest) {
           date: targetDate,
           checkIn: finalCheckIn,
           checkOut: finalCheckOut,
-          totalHours: inMins !== null && outMins !== null ? Math.round(((outMins - inMins) / 60) * 10) / 10 : 0,
+          totalHours: inMins !== null && outMins !== null ? minutesToExactHours(outMins - inMins) : 0,
           status: "Present",
           source: "Manual",
           confirmation: "Confirmed",
@@ -599,7 +599,7 @@ export async function POST(req: NextRequest) {
         const finalCheckOut = finalOutMins !== null ? formatMinsTo12h(finalOutMins) : undefined;
         const totalHours =
           finalInMins !== null && finalOutMins !== null && finalOutMins > finalInMins
-            ? Math.round(((finalOutMins - finalInMins) / 60) * 10) / 10
+            ? minutesToExactHours(finalOutMins - finalInMins)
             : existing?.totalHours || 0;
 
         let computedStatus: "Present" | "Late" | "Half-day" = "Present";

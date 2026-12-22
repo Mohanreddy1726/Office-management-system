@@ -126,7 +126,10 @@ function summarizeDayPunches(rawPunches, dateStr, todayDateStr) {
   if (punches.length > 1) {
     const checkIn = firstComp.timeStr;
     const checkOut = getISTParts(last).timeStr;
-    const totalHours = Math.round(((last.getTime() - first.getTime()) / (1000 * 60 * 60)) * 10) / 10;
+    const inM = parse12hOr24hMinutes(checkIn);
+    const outM = parse12hOr24hMinutes(checkOut);
+    const exactMins = inM !== null && outM !== null && outM > inM ? outM - inM : 0;
+    const totalHours = exactMins > 0 ? Math.round((exactMins / 60) * 10000) / 10000 : 0;
     let status = classifyISTCheckIn(firstComp.hour24, firstComp.minute);
     if (totalHours > 0 && totalHours < 4.5) {
       status = "Half-day";
@@ -306,7 +309,7 @@ async function executeHardwareSync(overrideIp, overridePort, deviceId = "DEV-01"
       const outM = parse12hOr24hMinutes(finalCheckOut);
       if (finalCheckIn && finalCheckOut) {
         if (inM !== null && outM !== null && outM > inM) {
-          finalHours = Math.round(((outM - inM) / 60) * 10) / 10;
+          finalHours = Math.round(((outM - inM) / 60) * 10000) / 10000;
         }
         finalStatus =
           inM !== null ? classifyISTCheckIn(Math.floor(inM / 60), inM % 60) : "Present";

@@ -18,7 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { inr, fmtDate, tenure } from "@/lib/format";
 import { payslipFor } from "@/lib/payroll";
-import { classifyLoginTime, computeEmployeeLeaveSummary, evaluateMonthlyAttendancePolicy, getEmployeeWeekOffPolicy, GVK_POLICY } from "@/lib/policies";
+import { classifyLoginTime, computeEmployeeLeaveSummary, computeWorkedMinutes, evaluateMonthlyAttendancePolicy, getEmployeeWeekOffPolicy, GVK_POLICY } from "@/lib/policies";
 import { RequestCompOffDialog } from "@/components/leave/RequestCompOffDialog";
 import { CompOffApprovalsCard } from "@/components/leave/CompOffApprovalsCard";
 import { MonthlyConfirmBanner } from "@/components/attendance/MonthlyConfirmBanner";
@@ -1676,11 +1676,17 @@ function EmployeeDashboard({ me }: { me: any }) {
     data.shifts[0];
 
   const workedLabel = useMemo(() => {
-    if (!todayRec?.workedMinutes) return null;
-    const hrs = Math.floor(todayRec.workedMinutes / 60);
-    const mins = todayRec.workedMinutes % 60;
+    if (!todayRec) return null;
+    const totalMins = computeWorkedMinutes(
+      todayRec.checkIn,
+      todayRec.checkOut,
+      todayRec.workedMinutes ? todayRec.workedMinutes / 60 : 0
+    );
+    if (!totalMins) return null;
+    const hrs = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
     return `${hrs}h ${mins}m`;
-  }, [todayRec?.workedMinutes]);
+  }, [todayRec]);
 
   const visibleAnnouncements = useMemo(() => {
     const myBranch = me?.branch || session?.branch;
