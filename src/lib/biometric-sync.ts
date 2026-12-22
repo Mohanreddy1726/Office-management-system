@@ -1229,7 +1229,7 @@ export async function executeManualCloudSync(options?: {
         $set: {
           pendingAdmsCommand: cmd,
           pendingAdmsCommandId: cmdId,
-          admsPollingMode: "manual",
+          admsPollingMode: "scheduled",
         },
         $unset: { completedAdmsCommandId: "" },
       }

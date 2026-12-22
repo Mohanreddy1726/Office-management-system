@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GET as getRequestGet } from "../getrequest/route";
 import { POST as deviceCmdPost } from "../devicecmd/route";
+import { getAdmsScheduleState } from "@/lib/adms-schedule";
 
 export const dynamic = "force-dynamic";
 
@@ -44,17 +45,17 @@ async function handleAdmsFallback(
     return plainText("RegistryCode=RENDESK01");
   }
   if (subPath === "push") {
-    // Manual Cloud Sync mode: disable automatic Realtime / 10s RequestDelay polling
+    const sched = getAdmsScheduleState();
     return plainText(
       [
         "ServerVersion=3.0.1",
         "ServerName=RenDesk",
         "PushVersion=3.0.1",
-        "ErrorDelay=3600",
-        "RequestDelay=86400",
+        `ErrorDelay=${sched.errorDelay}`,
+        `RequestDelay=${sched.delaySeconds}`,
         "Realtime=0",
-        "TransTimes=",
-        "TransInterval=0",
+        `TransTimes=${sched.transTimes}`,
+        `TransInterval=${sched.transInterval}`,
       ].join("\n")
     );
   }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
+import { getAdmsScheduleState } from "@/lib/adms-schedule";
 import {
   ingestAdmsAttendancePunches,
   parseAdmsAttLogPayload,
@@ -35,15 +36,16 @@ export async function GET(req: NextRequest) {
       attStamp = meta.admsAttStamp || "0";
     }
 
+    const sched = getAdmsScheduleState();
     const lines = [
       `GET OPTION FROM: ${sn}`,
       `ATTLOGStamp=${attStamp}`,
       "OPERLOGStamp=9999",
       "ATTPHOTOStamp=None",
-      "ErrorDelay=3600",
-      "Delay=86400",
-      "TransTimes=",
-      "TransInterval=0",
+      `ErrorDelay=${sched.errorDelay}`,
+      `Delay=${sched.delaySeconds}`,
+      `TransTimes=${sched.transTimes}`,
+      `TransInterval=${sched.transInterval}`,
       "TransFlag=TransData AttLog OpLog EnrollUser ChgUser",
       "TimeZone=330",
       "Realtime=0",

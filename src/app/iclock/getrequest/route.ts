@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { BiometricDevice } from "@/models/Biometric";
+import { getAdmsScheduleState } from "@/lib/adms-schedule";
 
 export const dynamic = "force-dynamic";
 
@@ -15,19 +16,21 @@ function plainText(body: string) {
 }
 
 /**
- * Lightweight eSSL / ZKTeco ADMS command poll (`GET /iclock/getrequest?SN=<serial>`).
- * Automatic periodic polling is disabled; pushes SET OPTION Delay=86400 once if a device
- * still carries an older fast-polling interval in RAM, and limits idle DB writes to 1/hour.
+ * Scheduled eSSL / ZKTeco ADMS command poll (`GET /iclock/getrequest?SN=<serial>`).
+ * - 09:30-10:30 & 17:30-18:30 IST: every 5 mins
+ * - 10:30-17:30 & 18:30-21:30 IST: every 60 mins
+ * - 21:30-09:30 IST: sleep / off (0 syncs)
  */
 export async function GET(req: NextRequest) {
   try {
     const url = new URL(req.url);
     const sn = (url.searchParams.get("SN") || "").trim();
+    const sched = getAdmsScheduleState();
     const conn = await connectToDatabase();
     if (conn) {
       const filter = sn ? { $or: [{ serialNumber: sn }, { deviceId: "DEV-01" }] } : { deviceId: "DEV-01" };
       const existing: any = await BiometricDevice.findOne(filter)
-        .select("_id pendingAdmsCommand lastSync serialNumber admsPollingMode")
+        .select("_id pendingAdmsCommand lastSync serialNumber admsPollingMode admsLastScheduleMode admsLastScheduleSlot")
         .sort({ serialNumber: -1 })
         .lean();
 
@@ -39,7 +42,7 @@ export async function GET(req: NextRequest) {
               $set: {
                 status: "Online",
                 lastSync: new Date(),
-                admsPollingMode: "manual",
+                admsPollingMode: "scheduled",
                 ...(sn ? { serialNumber: sn } : {}),
               },
               $unset: { pendingAdmsCommand: "" },
@@ -50,20 +53,46 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        // Disable automatic fast-polling in live terminal RAM once without requiring a device reboot
-        if (existing.admsPollingMode !== "manual") {
+        // Apply dynamic hardware Delay & TransInterval whenever entering a new IST window
+        if (existing.admsLastScheduleMode !== sched.mode || existing.admsPollingMode !== "scheduled") {
           await BiometricDevice.updateOne(
             { _id: existing._id },
             {
               $set: {
-                admsPollingMode: "manual",
+                admsPollingMode: "scheduled",
+                admsLastScheduleMode: sched.mode,
+                ...(sched.isActive ? {} : { admsLastScheduleSlot: sched.slotKey }),
                 status: "Online",
                 lastSync: new Date(),
                 ...(sn ? { serialNumber: sn } : {}),
               },
             }
           );
-          return plainText("C:9001:SET OPTION Delay=86400\tErrorDelay=3600\tTransInterval=0\tRealtime=0");
+          const cmdId = String((Math.floor(Date.now() / 1000) % 80000) + 10000);
+          return plainText(
+            `C:${cmdId}:SET OPTION Delay=${sched.delaySeconds}\tErrorDelay=${sched.errorDelay}\tTransInterval=${sched.transInterval}\tRealtime=0`
+          );
+        }
+
+        // Trigger at most one DATA QUERY ATTLOG per active 5-min / 60-min slot
+        if (sched.isActive && existing.admsLastScheduleSlot !== sched.slotKey) {
+          const claimed = await BiometricDevice.findOneAndUpdate(
+            { _id: existing._id, admsLastScheduleSlot: { $ne: sched.slotKey } },
+            {
+              $set: {
+                admsLastScheduleSlot: sched.slotKey,
+                status: "Online",
+                lastSync: new Date(),
+                ...(sn ? { serialNumber: sn } : {}),
+              },
+            }
+          ).lean();
+          if (claimed) {
+            const cmdId = String((Math.floor(Date.now() / 1000) % 80000) + 10000);
+            return plainText(
+              `C:${cmdId}:DATA QUERY ATTLOG StartTime=${sched.dateStr} 00:00:00\tEndTime=${sched.dateStr} 23:59:59`
+            );
+          }
         }
 
         const lastSyncMs = existing.lastSync ? new Date(existing.lastSync).getTime() : 0;
