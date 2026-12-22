@@ -32,7 +32,11 @@ export const avatarColor = (id: string) => {
   return AVATAR_COLORS[h % AVATAR_COLORS.length];
 };
 
-export const daysUntil = (d?: string) => (d ? Math.ceil((new Date(d + "T00:00:00Z").getTime() - new Date("2026-10-22T00:00:00Z").getTime()) / 86400000) : undefined);
+export const daysUntil = (d?: string) => {
+  if (!d) return undefined;
+  const todayUtc = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  return Math.ceil((new Date(d + "T00:00:00Z").getTime() - new Date(todayUtc + "T00:00:00Z").getTime()) / 86400000);
+};
 
 export type BadgeTone = "success" | "warning" | "danger" | "info" | "neutral" | "primary";
 export function statusTone(status: string): BadgeTone {

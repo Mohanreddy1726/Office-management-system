@@ -1968,7 +1968,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
       addMail: (m) => {
         const n = data.mail.length + 1;
-        const refNo = `${m.direction === "Incoming" ? "IN" : "OUT"}-2026-${String(141 + n).padStart(4, "0")}`;
+        const refNo = `${m.direction === "Incoming" ? "IN" : "OUT"}-${new Date().getFullYear()}-${String(141 + n).padStart(4, "0")}`;
         const newMailEntry: MailEntry = {
           ...m,
           channel: m.channel ?? "Physical",

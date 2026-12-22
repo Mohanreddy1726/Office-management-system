@@ -413,7 +413,7 @@ export default function PayrollPage() {
                   }}
                 >
                   <Play className="h-3.5 w-3.5 fill-current" />
-                  {currentRun?.status === "Payment Recorded" ? "Revisit October 2026 Pay Run" : "Start October 2026 Pay Run"}
+                  {currentRun?.status === "Payment Recorded" ? `Revisit ${activePeriodLabel} Pay Run` : `Start ${activePeriodLabel} Pay Run`}
                 </Button>
 
                 <Button
@@ -485,7 +485,7 @@ export default function PayrollPage() {
                 <span className="rounded-full bg-muted border border-border px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">{activePeriod}</span>
               </div>
               <h3 className="text-base font-bold text-foreground">
-                {currentRun?.status === "Payment Recorded" ? "October 2026 Pay Run Finalized & Recorded" : "Ready to Process October 2026 Pay Run"}
+                {currentRun?.status === "Payment Recorded" ? `${activePeriodLabel} Pay Run Finalized & Recorded` : `Ready to Process ${activePeriodLabel} Pay Run`}
               </h3>
               <p className="text-xs text-muted-foreground max-w-2xl leading-relaxed">
                 {currentRun?.status === "Payment Recorded"
@@ -773,7 +773,7 @@ export default function PayrollPage() {
     <AppShell>
       <div className="space-y-6">
         <PageHeader
-          title="October 2026 Pay Run (5-Stage Processing)"
+          title={`${activePeriodLabel} Pay Run (5-Stage Processing)`}
           description="Sequential 5-stage monthly payroll execution: Salary Structure Verification → Incentives → Misc Deductions → Loss of Pay (LOP) → Final Bank Statement."
           actions={
             <div className="flex flex-wrap items-center gap-2">
@@ -1508,7 +1508,7 @@ export default function PayrollPage() {
                     ✓
                   </span>
                   <h3 className="font-bold text-foreground text-base tracking-tight">
-                    October 2026 Final Bank Statement Ready
+                    {activePeriodLabel} Final Bank Statement Ready
                   </h3>
                 </div>
                 <p className="text-xs text-muted-foreground max-w-2xl leading-relaxed">

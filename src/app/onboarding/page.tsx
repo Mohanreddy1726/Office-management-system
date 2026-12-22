@@ -1176,7 +1176,7 @@ function CreateTaskDialog({
   const [taskName, setTaskName] = useState("");
   const [category, setCategory] = useState("IT Setup");
   const [owner, setOwner] = useState("IT Admin");
-  const [dueDate, setDueDate] = useState("2026-11-18");
+  const [dueDate, setDueDate] = useState(() => new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10));
 
   const valid = taskName.trim().length >= 4 && emp && owner;
 
@@ -1288,8 +1288,8 @@ function SubmitResignationDialog({
 }) {
   const { data } = useStore();
   const [emp, setEmp] = useState(data.employees[0]?.id || "");
-  const [resignDate, setResignDate] = useState(TODAY);
-  const [lastDay, setLastDay] = useState("2026-11-30");
+  const [resignDate, setResignDate] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }));
+  const [lastDay, setLastDay] = useState(() => new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));
   const [category, setCategory] = useState("Career Growth");
   const [reason, setReason] = useState("");
   const [handoverLead, setHandoverLead] = useState(data.employees[1]?.id || "");

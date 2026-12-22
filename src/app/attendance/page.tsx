@@ -2230,7 +2230,7 @@ function ShiftsAndHolidaysView({
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-base font-semibold text-foreground">Official Holidays (2026)</h3>
+            <h3 className="text-base font-semibold text-foreground">Official Holidays ({getTodayIso().slice(0, 4)})</h3>
             <p className="text-xs text-muted-foreground">Government & mandatory branch holidays.</p>
           </div>
           {onAddHoliday && (
@@ -3267,7 +3267,7 @@ function AddHolidayDialog({
   onSubmit: (h: Omit<Holiday, "id">) => void;
 }) {
   const [name, setName] = useState("");
-  const [date, setDate] = useState("2026-11-01");
+  const [date, setDate] = useState(() => getTodayIso());
   const [scope, setScope] = useState<"All" | "Custom">("All");
   const [branches, setBranches] = useState<Branch[]>(["Hyderabad"]);
 
