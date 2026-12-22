@@ -1680,7 +1680,8 @@ function EmployeeDashboard({ me }: { me: any }) {
     const totalMins = computeWorkedMinutes(
       todayRec.checkIn,
       todayRec.checkOut,
-      todayRec.workedMinutes ? todayRec.workedMinutes / 60 : 0
+      todayRec.workedMinutes ? todayRec.workedMinutes / 60 : 0,
+      { date: todayRec.date, includeLiveElapsed: true }
     );
     if (!totalMins) return null;
     const hrs = Math.floor(totalMins / 60);

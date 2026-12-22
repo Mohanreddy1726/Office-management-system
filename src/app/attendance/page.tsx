@@ -89,6 +89,18 @@ export default function AttendancePage() {
   const [syncingBiometric, setSyncingBiometric] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [loadingAttendance, setLoadingAttendance] = useState(false);
+  const [clockMs, setClockMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (date !== todayIso) return;
+    // Purely local 60s clock tick when tab is visible — zero API calls, zero Vercel CPU
+    const timer = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        setClockMs(Date.now());
+      }
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [date, todayIso]);
 
   // Sync attendance records from MongoDB Atlas
   const loadAttendance = useCallback(async () => {
@@ -559,7 +571,11 @@ export default function AttendancePage() {
       key: "hrs",
       header: "Worked",
       render: (r) => {
-        const mins = computeWorkedMinutes(r.checkIn, r.checkOut, r.workedMinutes ? r.workedMinutes / 60 : 0);
+        const mins = computeWorkedMinutes(r.checkIn, r.checkOut, r.workedMinutes ? r.workedMinutes / 60 : 0, {
+          date: r.date,
+          includeLiveElapsed: true,
+          nowDate: new Date(clockMs),
+        });
         return mins ? `${Math.floor(mins / 60)}h ${mins % 60}m` : "—";
       },
       hideOnMobile: true,
@@ -931,6 +947,8 @@ export default function AttendancePage() {
                         <AttendanceRecordCard
                           key={record.id}
                           record={record}
+                          nowMs={clockMs}
+                          todayIso={todayIso}
                           isSelected={selected.has(record.id)}
                           onToggle={() => toggle(record.id)}
                           isEmployee={isEmployee}
@@ -1238,6 +1256,8 @@ export default function AttendancePage() {
  * ========================================================================================= */
 function AttendanceRecordCard({
   record,
+  nowMs,
+  todayIso,
   isSelected,
   onToggle,
   isEmployee,
@@ -1246,6 +1266,8 @@ function AttendanceRecordCard({
   onRequestCorrection,
 }: {
   record: AttendanceRecord;
+  nowMs: number;
+  todayIso: string;
   isSelected: boolean;
   onToggle: () => void;
   isEmployee: boolean;
@@ -1261,10 +1283,12 @@ function AttendanceRecordCard({
     data.shifts.find((s) => s.name.toLowerCase().includes("general")) ||
     data.shifts[0];
 
+  const isLiveToday = Boolean(record.checkIn && !record.checkOut && record.date === todayIso);
   const exactWorkedMinutes = computeWorkedMinutes(
     record.checkIn,
     record.checkOut,
-    record.workedMinutes ? record.workedMinutes / 60 : 0
+    record.workedMinutes ? record.workedMinutes / 60 : 0,
+    { date: record.date, includeLiveElapsed: true, nowDate: new Date(nowMs) }
   );
   const workedHours = exactWorkedMinutes ? (exactWorkedMinutes / 60).toFixed(2) : "0.00";
   const targetHours = shift?.minFullDayHours || 8.5;
@@ -1421,7 +1445,9 @@ function AttendanceRecordCard({
         <div className="grid grid-cols-3 gap-2">
           {/* Box 1: Worked Hours */}
           <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-center dark:border-slate-800 dark:bg-muted/20">
-            <p className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">Worked</p>
+            <p className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+              {isLiveToday && exactWorkedMinutes > 0 ? "Worked · Live" : "Worked"}
+            </p>
             <p className="mt-0.5 text-base font-bold text-slate-900 dark:text-white">
               {exactWorkedMinutes ? `${Math.floor(exactWorkedMinutes / 60)}h ${exactWorkedMinutes % 60}m` : "0h"}
             </p>
@@ -1760,7 +1786,10 @@ function MonthCalendarSection({
                     {r && (
                       <span className="hidden text-[10px] font-semibold sm:inline">
                         {(() => {
-                          const mins = computeWorkedMinutes(r.checkIn, r.checkOut, r.workedMinutes ? r.workedMinutes / 60 : 0);
+                          const mins = computeWorkedMinutes(r.checkIn, r.checkOut, r.workedMinutes ? r.workedMinutes / 60 : 0, {
+                            date: r.date,
+                            includeLiveElapsed: true,
+                          });
                           return mins ? `${Math.floor(mins / 60)}h ${mins % 60}m` : "";
                         })()}
                       </span>
@@ -1910,7 +1939,10 @@ function ConfirmationCard({
           <span className="text-muted-foreground">Total Duration:</span>
           <span className="font-semibold text-foreground">
             {(() => {
-              const mins = computeWorkedMinutes(record.checkIn, record.checkOut, record.workedMinutes ? record.workedMinutes / 60 : 0);
+              const mins = computeWorkedMinutes(record.checkIn, record.checkOut, record.workedMinutes ? record.workedMinutes / 60 : 0, {
+                date: record.date,
+                includeLiveElapsed: true,
+              });
               return mins ? `${Math.floor(mins / 60)}h ${mins % 60}m` : "—";
             })()}
           </span>

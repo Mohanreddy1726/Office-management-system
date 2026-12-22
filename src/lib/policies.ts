@@ -251,18 +251,37 @@ export function parseTimeToMinutes(str?: string): number | null {
 }
 
 /**
- * Computes exact worked minutes between checkIn and checkOut labels, falling back
- * to stored decimal totalHours when one punch is missing.
+ * Returns current IST date string (YYYY-MM-DD) and minutes since IST midnight.
+ */
+export function getCurrentIstTime(now: Date = new Date()): { dateStr: string; minutes: number } {
+  const ist = new Date(now.getTime() + 19_800_000);
+  return {
+    dateStr: ist.toISOString().slice(0, 10),
+    minutes: ist.getUTCHours() * 60 + ist.getUTCMinutes(),
+  };
+}
+
+/**
+ * Computes exact worked minutes between checkIn and checkOut labels.
+ * When `includeLiveElapsed` is true for today's active check-in (no checkOut yet),
+ * computes elapsed minutes from checkIn up to current IST time purely on client.
  */
 export function computeWorkedMinutes(
   checkIn?: string | null,
   checkOut?: string | null,
-  fallbackTotalHours?: number | null
+  fallbackTotalHours?: number | null,
+  options?: { date?: string; includeLiveElapsed?: boolean; nowDate?: Date }
 ): number {
   const inMins = parseTimeToMinutes(checkIn || undefined);
   const outMins = parseTimeToMinutes(checkOut || undefined);
   if (inMins !== null && outMins !== null && outMins > inMins) {
     return outMins - inMins;
+  }
+  if (options?.includeLiveElapsed && inMins !== null && !checkOut && options.date) {
+    const istNow = getCurrentIstTime(options.nowDate);
+    if (options.date === istNow.dateStr && istNow.minutes > inMins) {
+      return istNow.minutes - inMins;
+    }
   }
   return fallbackTotalHours ? Math.round(fallbackTotalHours * 60) : 0;
 }
