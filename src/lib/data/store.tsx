@@ -995,7 +995,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 recipient: m.recipient || "Employee",
                 subject: m.subject || "Correspondence",
                 department: m.department || "Operations",
-                ownerId: m.ownerId || "OF-1001",
+                ownerId: m.ownerId || "ADM-001",
                 priority: m.priority || "Normal",
                 status: m.status || (m.direction === "Incoming" ? "Received" : "Dispatched"),
                 followUpAt: m.followUpDate || m.followUpAt,

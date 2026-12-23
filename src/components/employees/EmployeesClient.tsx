@@ -110,7 +110,7 @@ export function EmployeesClient() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <input
             type="text"
-            placeholder="Search by name, ID (e.g. OF-1001), or designation…"
+            placeholder="Search by name, ID (e.g. GVKEMP202623120001), or designation…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full rounded-lg border border-border bg-background pl-9 pr-3 py-2 text-xs text-foreground focus:border-primary focus:outline-none"

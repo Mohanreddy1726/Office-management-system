@@ -58,7 +58,7 @@ export default function MailPage() {
               recipient: m.recipient || "Employee",
               subject: m.subject || "Correspondence",
               department: m.department || "Operations",
-              ownerId: m.ownerId || "OF-1001",
+              ownerId: m.ownerId || "ADM-001",
               priority: m.priority || "Normal",
               status: m.status || (m.direction === "Incoming" ? "Received" : "Dispatched"),
               followUpAt: m.followUpDate || m.followUpAt,
@@ -572,7 +572,7 @@ function RegisterMailDialog({
   const [trackingNumber, setTrackingNumber] = useState("");
   const [followUpDate, setFollowUpDate] = useState("");
   const [notes, setNotes] = useState("");
-  const [ownerId, setOwnerId] = useState("OF-1001");
+  const [ownerId, setOwnerId] = useState("ADM-001");
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
