@@ -35,10 +35,16 @@ export function useNames() {
 export function Person({ id }: { id: string | null | undefined }) {
   const nameOf = useNames();
   if (!id) return <span className="text-muted-foreground">—</span>;
+  const displayName = nameOf(id);
   return (
     <span className="flex items-center gap-2">
-      <EmployeeAvatar id={id} name={nameOf(id)} size={24} />
-      <span className="text-foreground">{nameOf(id)}</span>
+      <EmployeeAvatar id={id} name={displayName} size={24} />
+      <span className="min-w-0">
+        <span className="block text-foreground leading-tight">{displayName}</span>
+        {displayName !== id && id !== "ADM-001" && (
+          <span className="block font-mono text-[11px] text-muted-foreground leading-tight">{id}</span>
+        )}
+      </span>
     </span>
   );
 }

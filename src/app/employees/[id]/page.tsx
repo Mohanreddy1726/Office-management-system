@@ -225,7 +225,10 @@ export default function EmployeeDetailPage() {
                 </div>
               }
             />
-            <div className="-mt-3 flex flex-wrap gap-4 text-xs text-muted-foreground">
+            <div className="-mt-3 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+              <span className="inline-flex items-center rounded-md border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] font-semibold text-foreground">
+                {e.id}
+              </span>
               <span className="flex items-center gap-1">
                 <Mail className="h-3.5 w-3.5" />
                 {e.workEmail}

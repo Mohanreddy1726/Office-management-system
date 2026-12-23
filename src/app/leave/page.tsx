@@ -1402,7 +1402,12 @@ function LeaveDetailSheetContent({
       <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3 dark:bg-muted/30">
         <EmployeeAvatar id={request.employeeId} name={emp?.name || request.employeeId} size={44} />
         <div>
-          <p className="font-semibold text-foreground text-sm">{emp?.name || request.employeeId}</p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p className="font-semibold text-foreground text-sm">{emp?.name || request.employeeId}</p>
+            <span className="inline-flex items-center rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+              {request.employeeId}
+            </span>
+          </div>
           <p className="text-xs text-muted-foreground">
             {emp?.designation} · {emp?.department}
           </p>

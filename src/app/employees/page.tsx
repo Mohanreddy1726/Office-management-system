@@ -660,6 +660,9 @@ function EmployeeCard({
               </Link>
 
               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="inline-flex items-center rounded-md border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] font-semibold text-foreground">
+                  {emp.id}
+                </span>
                 <span className="inline-flex items-center gap-1 rounded-md border border-purple-200/70 bg-purple-50 px-2 py-0.5 font-medium text-purple-700">
                   <Shield className="h-3 w-3 shrink-0" />
                   <span className="truncate max-w-[130px]">{emp.designation}</span>

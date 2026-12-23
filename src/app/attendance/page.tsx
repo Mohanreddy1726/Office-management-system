@@ -1364,6 +1364,9 @@ function AttendanceRecordCard({
               </Link>
 
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground">
+                  {record.employeeId}
+                </span>
                 <span className="inline-flex items-center gap-1 rounded-md bg-purple-50 px-2 py-0.5 text-[11px] font-medium text-purple-700 dark:bg-purple-950/40 dark:text-purple-300">
                   <Shield className="h-2.5 w-2.5" />
                   {emp?.designation || "Staff"}
@@ -1903,12 +1906,17 @@ function ConfirmationCard({
         <div className="flex items-center gap-3">
           <EmployeeAvatar id={record.employeeId} name={emp?.name || record.employeeId} size={42} />
           <div>
-            <Link
-              href={`/employees/${record.employeeId}`}
-              className="font-semibold text-foreground text-sm hover:underline"
-            >
-              {emp?.name || record.employeeId}
-            </Link>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Link
+                href={`/employees/${record.employeeId}`}
+                className="font-semibold text-foreground text-sm hover:underline"
+              >
+                {emp?.name || record.employeeId}
+              </Link>
+              <span className="inline-flex items-center rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground">
+                {record.employeeId}
+              </span>
+            </div>
             <p className="text-xs text-muted-foreground">{emp?.designation} · {emp?.department}</p>
           </div>
         </div>
