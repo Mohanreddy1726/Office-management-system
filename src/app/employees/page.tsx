@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useStore } from "@/lib/data/store";
 import { BRANCHES, DEPARTMENTS } from "@/lib/data/departments";
-import { getEmployeeWeekOffPolicy } from "@/lib/policies";
+import { generateNextGvkEmployeeId, getEmployeeWeekOffPolicy } from "@/lib/policies";
 import { PageHeader, KpiCard, Field, EmployeeAvatar } from "@/components/shared";
 import { DataTable, exportCsv, type Column } from "@/components/data-table";
 import { StatusBadge } from "@/components/shared";
@@ -422,7 +422,7 @@ export default function EmployeesPage() {
                 throw new Error(data.error || "Failed to add employee");
               }
 
-              const newId = data.employee?.employeeId || `OF-${1000 + (data.employees?.length || 0) + 1}`;
+              const newId = data.employee?.employeeId || generateNextGvkEmployeeId((data.employees || []).map((x: any) => x.employeeId || x.id));
               const actualStatus = data.employee?.status || (newEmp.sendVerification ? "Pending Verification" : (newEmp.statusChoice || newEmp.status || "Active"));
               addEmployee({ ...newEmp, id: newId, status: actualStatus });
               setOpenAdd(false);
@@ -1009,10 +1009,18 @@ function AddEmployeeDialog({
 
   // 6. Login Credentials & Access
   const [loginEmail, setLoginEmail] = useState("");
+  const [workEmailEdited, setWorkEmailEdited] = useState(false);
+  const [loginEmailEdited, setLoginEmailEdited] = useState(false);
   const [loginPassword, setLoginPassword] = useState("");
   const [userRole, setUserRole] = useState<Role>("employee");
   const [sendVerification, setSendVerification] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
+
+  const handlePersonalEmailChange = (val: string) => {
+    setPersonalEmail(val);
+    if (!workEmailEdited) setWorkEmail(val);
+    if (!loginEmailEdited) setLoginEmail(val);
+  };
 
   // Auto-format Aadhaar Card as 12 digits: "XXXX XXXX XXXX"
   const handleAadhaarChange = (val: string) => {
@@ -1079,6 +1087,8 @@ function AddEmployeeDialog({
     setIfscCode("");
     setPaymentMethod("");
     setLoginEmail("");
+    setWorkEmailEdited(false);
+    setLoginEmailEdited(false);
     setLoginPassword("");
     setUserRole("employee");
     setSendVerification(true);
@@ -1116,12 +1126,14 @@ function AddEmployeeDialog({
       return;
     }
 
-    const emailToUse = workEmail.trim() || personalEmail.trim();
-    if (!emailToUse) {
-      toast.error("Please enter either a Personal Email or Work Email.");
-      setActiveTab("job");
+    const personalClean = personalEmail.trim().toLowerCase();
+    if (!personalClean || !personalClean.includes("@")) {
+      toast.error("Please enter a valid Personal Email Address in Tab 1 (Personal).");
+      setActiveTab("personal");
       return;
     }
+    const workClean = (workEmail.trim() || personalClean).toLowerCase();
+    const loginClean = (loginEmail.trim() || personalClean || workClean).toLowerCase();
     const acc = accountNumber.trim();
     const resolvedWeekOff = getEmployeeWeekOffPolicy({
       department,
@@ -1135,8 +1147,8 @@ function AddEmployeeDialog({
       await onSubmit({
         name: name.trim(),
         avatarUrl: avatarUrl || undefined,
-        workEmail: emailToUse,
-        personalEmail: personalEmail.trim(),
+        workEmail: workClean,
+        personalEmail: personalClean,
         phone: phone.trim(),
         dob: dob || "",
         gender: gender || undefined,
@@ -1187,7 +1199,7 @@ function AddEmployeeDialog({
         paymentMethod: paymentMethod || undefined,
 
         // Login & Credentials
-        loginEmail: loginEmail.trim() || emailToUse,
+        loginEmail: loginClean,
         loginPassword: loginPassword.trim() || undefined,
         role: userRole,
         sendVerification,
@@ -1315,11 +1327,11 @@ function AddEmployeeDialog({
                 />
               </Field>
 
-              <Field label="Personal Email Address">
+              <Field label="Personal Email Address" required hint="Also used as Work & Portal Login Email">
                 <Input
                   type="email"
                   value={personalEmail}
-                  onChange={(e) => setPersonalEmail(e.target.value)}
+                  onChange={(e) => handlePersonalEmailChange(e.target.value)}
                   placeholder="e.g. name@gmail.com"
                   className="h-9 text-xs"
                 />
@@ -1549,12 +1561,15 @@ function AddEmployeeDialog({
               )}
 
               <div className="col-span-1 sm:col-span-2">
-                <Field label="Official Corporate Work Email" hint="Auto-generated based on legal name">
+                <Field label="Official Corporate Work Email" hint="Auto-synced from Step 1 Personal Email (editable if different)">
                   <Input
                     type="email"
                     value={workEmail}
-                    onChange={(e) => setWorkEmail(e.target.value)}
-                    placeholder="e.g. firstname.lastname@gvkedutech.com"
+                    onChange={(e) => {
+                      setWorkEmailEdited(true);
+                      setWorkEmail(e.target.value);
+                    }}
+                    placeholder="Auto-filled from Personal Email"
                     className="h-9 text-xs"
                   />
                 </Field>
@@ -1863,12 +1878,15 @@ function AddEmployeeDialog({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Work Login Email" required hint="Used to sign in to the portal">
+              <Field label="Work Login Email" required hint="Auto-synced from Personal Email (used to sign in to the portal)">
                 <Input
                   type="email"
-                  value={loginEmail || workEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                  placeholder="e.g. employee@gvkedutech.com"
+                  value={loginEmail || personalEmail || workEmail}
+                  onChange={(e) => {
+                    setLoginEmailEdited(true);
+                    setLoginEmail(e.target.value);
+                  }}
+                  placeholder="Auto-filled from Personal Email"
                   className="h-9 text-xs font-mono"
                 />
               </Field>

@@ -262,6 +262,30 @@ export function getCurrentIstTime(now: Date = new Date()): { dateStr: string; mi
 }
 
 /**
+ * Generates sequential employee IDs in the format `GVKEMPYYYYDDMM0001`
+ * (IST registration date + 4-digit incrementing registration counter).
+ */
+export function generateNextGvkEmployeeId(
+  existingIds: Array<string | undefined | null>,
+  now: Date = new Date()
+): string {
+  const { dateStr } = getCurrentIstTime(now); // YYYY-MM-DD in IST
+  const [yyyy, mm, dd] = dateStr.split("-");
+  const dateCode = `${yyyy}${dd}${mm}`; // YYYYDDMM
+  let maxSeq = 0;
+  for (const rawId of existingIds) {
+    const match = /^GVKEMP\d{8}(\d+)$/i.exec(String(rawId || "").trim());
+    if (match) {
+      const seq = parseInt(match[1], 10);
+      if (!Number.isNaN(seq) && seq > maxSeq) {
+        maxSeq = seq;
+      }
+    }
+  }
+  return `GVKEMP${dateCode}${String(maxSeq + 1).padStart(4, "0")}`;
+}
+
+/**
  * Computes exact worked minutes between checkIn and checkOut labels.
  * When `includeLiveElapsed` is true for today's active check-in (no checkOut yet),
  * computes elapsed minutes from checkIn up to current IST time purely on client.

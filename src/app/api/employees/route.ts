@@ -12,7 +12,7 @@ import { Notification } from "@/models/Notification";
 import { reconcileEmployeePunches } from "@/lib/biometric-sync";
 import { ensureOnboardingLettersForEmployee } from "@/lib/onboarding-letters";
 import { resolveRequestActor } from "@/lib/auth";
-import { getEmployeeWeekOffPolicy } from "@/lib/policies";
+import { generateNextGvkEmployeeId, getEmployeeWeekOffPolicy } from "@/lib/policies";
 import { getMockStore } from "@/lib/mock-db";
 import { sendVerificationEmail, getAppUrl } from "@/lib/email";
 import bcrypt from "bcryptjs";
@@ -204,18 +204,18 @@ export async function POST(req: NextRequest) {
     const hra = 0;
     const specialAllowance = 0;
 
-    const workEmail = (body.workEmail || body.email || "").toLowerCase().trim();
     const personalEmail = (body.personalEmail || "").toLowerCase().trim();
-    const primaryEmail = workEmail || personalEmail;
+    const workEmail = (body.workEmail || body.email || personalEmail).toLowerCase().trim();
+    const primaryEmail = personalEmail || workEmail;
 
     if (!primaryEmail) {
       return NextResponse.json(
-        { error: "Work email or personal email is required." },
+        { error: "Personal email address is required." },
         { status: 400 }
       );
     }
 
-    const loginEmail = (body.loginEmail || workEmail || personalEmail).toLowerCase().trim();
+    const loginEmail = (body.loginEmail || personalEmail || workEmail).toLowerCase().trim();
     const loginPassword = body.loginPassword || `GvkEmp@${Math.floor(1000 + Math.random() * 9000)}`;
     const userRole = body.role || "employee";
     const shouldSendVerification = body.sendVerification !== false;
@@ -258,16 +258,8 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const existingIds = await Employee.find({}, "employeeId").lean();
-      let maxNum = 1000;
-      for (const row of existingIds) {
-        const m = String(row.employeeId || "").match(/(\d+)$/);
-        if (m) {
-          const n = parseInt(m[1], 10);
-          if (!Number.isNaN(n) && n > maxNum) maxNum = n;
-        }
-      }
-      const nextId = `OF-${maxNum + 1}`;
+      const existingIds = await Employee.find({ employeeId: /^GVKEMP/i }, "employeeId").lean();
+      const nextId = generateNextGvkEmployeeId(existingIds.map((row) => row.employeeId));
 
       const emergencyStr =
         typeof body.emergencyContact === "string"
@@ -508,7 +500,7 @@ export async function POST(req: NextRequest) {
     } else {
       // In-memory fallback
       const store = getMockStore();
-      const nextId = `OF-${1000 + store.employees.length + 1}`;
+      const nextId = generateNextGvkEmployeeId(store.employees.map((e) => e.employeeId));
       const newEmp = {
         employeeId: nextId,
         name: body.name,

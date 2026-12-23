@@ -4,7 +4,7 @@
 // UI prefs and simulated workflows. Persisted to localStorage (frontend only).
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback, type ReactNode } from "react";
 import { seedState, DEMO_EMPLOYEES } from "./seed";
-import { classifyLoginTime, GVK_LEAVE_POLICIES } from "@/lib/policies";
+import { classifyLoginTime, generateNextGvkEmployeeId, GVK_LEAVE_POLICIES } from "@/lib/policies";
 import type {
   AppState, Session, Prefs, Role, Employee, AttendanceRecord, AttendanceCorrection, LeaveRequest, NotificationItem,
   DocumentRecord, MailEntry, Announcement, Asset, Goal, UserAccount, AuditEntry, PayrollRun, Reimbursement,
@@ -1299,7 +1299,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
       audit,
       addEmployee: (e) => {
-        const id = e.id || `OF-${2000 + data.employees.length}`;
+        const id = e.id || generateNextGvkEmployeeId(data.employees.map((emp) => emp.id));
         setData((d) => ({ ...d, employees: [...d.employees, { ...e, id }] }));
         audit({ user: session ? nameOf(data, session.userId) : "Demo", action: "Created employee", module: "Employees", record: `${id} ${e.name}`, outcome: "Success" });
         return id;
