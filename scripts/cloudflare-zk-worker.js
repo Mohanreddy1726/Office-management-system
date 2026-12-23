@@ -139,8 +139,9 @@ async function writeState(env, key, value, ttlSeconds) {
   }
 }
 
-async function sha256Hex(buffer) {
-  const digest = await crypto.subtle.digest("SHA-256", buffer);
+async function sha256HexFromText(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
@@ -276,8 +277,18 @@ export default {
         return plainText("OK");
       }
 
-      // Skip waking Vercel if today's ATTLOG payload is byte-identical to last synced batch
-      payloadHash = await sha256Hex(bodyBuf);
+      // Skip waking Vercel if sorted unique ATTLOG lines match the last synced batch today
+      const canonicalLines = Array.from(
+        new Set(
+          bodyText
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+        )
+      )
+        .sort()
+        .join("\n");
+      payloadHash = await sha256HexFromText(canonicalLines);
       const lastHash = await readState(env, `hash:${sn}:${sched.dateStr}`);
       if (lastHash === payloadHash) {
         return plainText("OK: 0");

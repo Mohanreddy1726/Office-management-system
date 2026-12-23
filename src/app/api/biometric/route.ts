@@ -10,7 +10,6 @@ import {
   dispatchBiometricSyncThroughBridge,
   executeManualCloudSync,
 } from "@/lib/biometric-sync";
-import ZKLib from "node-zklib";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -139,6 +138,8 @@ export async function POST(req: NextRequest) {
       targetIp = targetIp || "192.168.29.201";
 
       try {
+        const zkMod: any = await import("node-zklib");
+        const ZKLib = zkMod?.default || zkMod;
         const zk = new ZKLib(targetIp, targetPort, 10000, 4000, targetKey, "tcp");
         await zk.createSocket();
         const info = await zk.getInfo();

@@ -1051,8 +1051,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!session) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const now = Date.now();
-      // Only auto-refresh on tab return if >2 minutes elapsed (manual Sync / Cloud Sync refreshes on demand)
-      if (!force && now - lastSyncAt < 120_000) return;
+      // Only auto-refresh active slices on tab return if >15 minutes elapsed
+      if (!force && now - lastSyncAt < 900_000) return;
       lastSyncAt = now;
 
       const isSuperAdmin = session.role === "super_admin";
@@ -1060,17 +1060,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
       syncEmployees();
       syncAttendance();
-      fetchMonthlyConfirmationsAsync();
       fetchLeavesAsync();
       fetchCompOffsAsync();
       syncNotifications();
-      syncAssetsAsync();
-      syncDocumentsAsync(false);
-      syncHolidaysAsync();
-      syncShiftsAsync();
-      syncResignationsAsync();
-      if (isAdminOrHr) syncMail();
-      if (isSuperAdmin) syncAuditLogs();
+
+      if (force) {
+        fetchMonthlyConfirmationsAsync();
+        syncAssetsAsync();
+        syncDocumentsAsync(false);
+        syncHolidaysAsync();
+        syncShiftsAsync();
+        syncResignationsAsync();
+        if (isAdminOrHr) syncMail();
+        if (isSuperAdmin) syncAuditLogs();
+      }
     };
 
     runAllSync(true);

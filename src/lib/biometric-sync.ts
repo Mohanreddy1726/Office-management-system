@@ -2,9 +2,13 @@ import { Attendance } from "@/models/Attendance";
 import { BiometricMapping, BiometricDevice, UnmappedPunch } from "@/models/Biometric";
 import { Employee } from "@/models/Employee";
 import { SyncJob } from "@/models/SyncJob";
-import ZKLib from "node-zklib";
 import net from "net";
 import { classifyLoginTime, computeWorkedMinutes, minutesToExactHours, parseTimeToMinutes } from "@/lib/policies";
+
+async function loadZkLib() {
+  const mod: any = await import("node-zklib");
+  return mod?.default || mod;
+}
 
 export function getISTDateComponents(date: Date) {
   const dateStr = date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); // YYYY-MM-DD
@@ -193,6 +197,7 @@ export async function reconcileEmployeePunches(
     const targetPort = dev?.port || 4370;
     const reachable = await checkTcpPort(targetIp, targetPort, 1200);
     if (reachable) {
+      const ZKLib = await loadZkLib();
       const zk = new ZKLib(targetIp, targetPort, 4000, 2000, 0, "tcp");
       await zk.createSocket();
       const logsRes = await zk.getAttendances();
@@ -415,6 +420,7 @@ export async function syncLiveBiometricHardware(
   }
 
   try {
+    const ZKLib = await loadZkLib();
     const zk = new ZKLib(targetIp, targetPort, 15000, 4000, commKey, "tcp");
     await zk.createSocket();
     const usersRes = await zk.getUsers().catch(() => null);
@@ -769,7 +775,8 @@ export async function touchAdmsDeviceHeartbeat(
   serialNumber?: string | null,
   attStamp?: string | null,
   _debugNote?: string | null,
-  extraSet?: Record<string, any>
+  extraSet?: Record<string, any>,
+  pushDebugLog?: string | null
 ) {
   const sn = serialNumber?.trim() || "";
   let dev = sn
@@ -790,7 +797,9 @@ export async function touchAdmsDeviceHeartbeat(
 
   if (dev) {
     const staleSync = !dev.lastSync || Date.now() - new Date(dev.lastSync).getTime() > 900_000;
-    const needsWrite = Boolean(isValidAttStamp || extraSet || staleSync || (sn && (dev as any).serialNumber !== sn));
+    const needsWrite = Boolean(
+      isValidAttStamp || extraSet || pushDebugLog || staleSync || (sn && (dev as any).serialNumber !== sn)
+    );
     if (needsWrite) {
       const updateFields: Record<string, any> = {
         status: "Online",
@@ -799,7 +808,16 @@ export async function touchAdmsDeviceHeartbeat(
       };
       if (sn) updateFields.serialNumber = sn;
       if (isValidAttStamp) updateFields.admsAttStamp = attStamp;
-      await BiometricDevice.updateOne({ _id: dev._id }, { $set: updateFields });
+      const updateOp: Record<string, any> = { $set: updateFields };
+      if (pushDebugLog) {
+        updateOp.$push = {
+          admsDebugLogs: {
+            $each: [`[${getISTDateComponents(new Date()).timeStr}] ${pushDebugLog}`],
+            $slice: -15,
+          },
+        };
+      }
+      await BiometricDevice.updateOne({ _id: dev._id }, updateOp);
     }
     const storedStamp = isValidAttStamp ? attStamp : dev.admsAttStamp;
     const safeStamp =
@@ -922,33 +940,53 @@ export async function ingestAdmsAttendancePunches(input: {
   rawSample?: string | null;
 }): Promise<{ processed: number; updatedRecords: number; unmappedSaved: number }> {
   const punches = input.punches || [];
-  const sampleNote = input.rawSample
-    ? {
-        $push: {
-          admsDebugLogs: {
-            $each: [`[${getISTDateComponents(new Date()).timeStr}] ${input.rawSample}`],
-            $slice: -15,
-          },
-        },
-      }
-    : undefined;
-  const devMeta = await touchAdmsDeviceHeartbeat(input.serialNumber, input.attStamp, null, {
-    admsLastBatchCount: punches.length,
-    admsLastIngestAt: new Date(),
-  });
-  if (sampleNote && devMeta.deviceId) {
-    await BiometricDevice.updateOne({ deviceId: devMeta.deviceId }, sampleNote).catch(() => {});
-  }
+  const devMeta = await touchAdmsDeviceHeartbeat(
+    input.serialNumber,
+    input.attStamp,
+    null,
+    {
+      admsLastBatchCount: punches.length,
+      admsLastIngestAt: new Date(),
+    },
+    input.rawSample || null
+  );
   if (punches.length === 0) {
     return { processed: 0, updatedRecords: 0, unmappedSaved: 0 };
   }
 
-  const mappings = await BiometricMapping.find({ status: "Active" }).lean();
-  const pinToMapping = new Map(mappings.map((m) => [String(m.biometricId).trim(), m]));
-  const employees = await Employee.find({}, "employeeId name department branch").lean();
-  const empMap = new Map(employees.map((e) => [e.employeeId, e]));
-
   const recentCutoffIso = getISTDateComponents(new Date(Date.now() - 35 * 86400000)).dateStr;
+  const uniquePins = Array.from(new Set(punches.map((p) => String(p.biometricId).trim()).filter(Boolean)));
+  let minPunchMs = Infinity;
+  let maxPunchMs = -Infinity;
+  for (const p of punches) {
+    const t = p.punchTime.getTime();
+    if (t < minPunchMs) minPunchMs = t;
+    if (t > maxPunchMs) maxPunchMs = t;
+  }
+
+  const [mappings, existingPunches] = await Promise.all([
+    BiometricMapping.find({ status: "Active", biometricId: { $in: uniquePins } })
+      .select("biometricId employeeId")
+      .lean(),
+    isFinite(minPunchMs)
+      ? UnmappedPunch.find({
+          biometricId: { $in: uniquePins },
+          punchTime: { $gte: new Date(minPunchMs), $lte: new Date(maxPunchMs) },
+        })
+          .select("biometricId punchTime punchType resolved")
+          .lean()
+      : Promise.resolve([]),
+  ]);
+
+  const pinToMapping = new Map(mappings.map((m) => [String(m.biometricId).trim(), m]));
+  const existingPunchMap = new Map<string, { punchType?: string; resolved?: boolean }>();
+  for (const ep of existingPunches as any[]) {
+    if (!ep.punchTime) continue;
+    existingPunchMap.set(`${String(ep.biometricId).trim()}_${new Date(ep.punchTime).getTime()}`, {
+      punchType: ep.punchType,
+      resolved: Boolean(ep.resolved),
+    });
+  }
 
   const unmappedBulk: any[] = [];
   const touchedGroups = new Map<
@@ -962,6 +1000,16 @@ export async function ingestAdmsAttendancePunches(input: {
     const punchType: BiometricPunchType = p.punchType || "Unknown";
     const { dateStr } = getISTDateComponents(p.punchTime);
     const mapping = pinToMapping.get(pin);
+    const prevPunch = existingPunchMap.get(`${pin}_${p.punchTime.getTime()}`);
+    const isResolvedTarget = Boolean(mapping);
+    const alreadyStoredSame =
+      prevPunch &&
+      prevPunch.resolved === isResolvedTarget &&
+      (prevPunch.punchType === punchType || punchType === "Unknown");
+
+    if (alreadyStoredSame) {
+      continue;
+    }
 
     if (mapping) {
       unmappedBulk.push({
@@ -1032,7 +1080,8 @@ export async function ingestAdmsAttendancePunches(input: {
   const minDayStart = new Date(`${sortedDates[0]}T00:00:00+05:30`);
   const maxDayEnd = new Date(`${sortedDates[sortedDates.length - 1]}T23:59:59.999+05:30`);
 
-  const [existingAttDocs, storedDayPunches] = await Promise.all([
+  const [employees, existingAttDocs, storedDayPunches] = await Promise.all([
+    Employee.find({ employeeId: { $in: candidateEmpIds } }, "employeeId name department branch").lean(),
     Attendance.find({ employeeId: { $in: candidateEmpIds }, date: { $in: candidateDates } }).lean(),
     UnmappedPunch.find({
       biometricId: { $in: candidatePins },
@@ -1041,6 +1090,8 @@ export async function ingestAdmsAttendancePunches(input: {
       .select("biometricId punchTime punchType")
       .lean(),
   ]);
+
+  const empMap = new Map(employees.map((e) => [e.employeeId, e]));
 
   const existingAttMap = new Map(
     existingAttDocs.map((doc: any) => [`${doc.employeeId}_${doc.date}`, doc])
@@ -1113,6 +1164,18 @@ export async function ingestAdmsAttendancePunches(input: {
     if (existing?.source === "Manual") {
       finalSource = "Manual";
       finalDevice = existing.deviceUsed || finalDevice;
+    }
+
+    if (
+      existing &&
+      (existing.checkIn || null) === (finalCheckIn || null) &&
+      (existing.checkOut || null) === (finalCheckOut || null) &&
+      existing.status === finalStatus &&
+      (existing.exception || "") === (finalException || "") &&
+      (existing.source || "Biometric") === finalSource &&
+      Number(existing.totalHours || 0) === finalHours
+    ) {
+      continue;
     }
 
     const emp = empMap.get(group.employeeId);
