@@ -1,10 +1,11 @@
 // Cloudflare Worker ("zk") — Scheduled ADMS Relay for RenDesk
 // Schedule (IST / Asia/Kolkata):
-// - 09:30 AM - 10:30 AM: every 5 mins  (Delay=300)
-// - 10:30 AM - 05:30 PM: every 60 mins (Delay=3600)
-// - 05:30 PM - 06:30 PM: every 5 mins  (Delay=300)
-// - 06:30 PM - 09:30 PM: every 60 mins (Delay=3600)
-// - 09:30 PM - 09:30 AM: off / sleep   (0 Vercel requests)
+// - 09:30 AM - 10:30 AM: every 10 mins  (Delay=600)
+// - 10:30 AM - 05:30 PM: every 120 mins (Delay=7200)
+// - 05:30 PM - 06:30 PM: every 10 mins  (Delay=600)
+// - 06:30 PM - 09:30 PM: idle wait until 21:30
+// - 09:30 PM - 10:00 PM: fetch once at 9:30 PM, then sleep until 09:30 AM
+// - 10:00 PM - 09:30 AM: overnight sleep (0 Vercel requests)
 //
 // Optional KV binding: bind a Workers KV namespace named ADMS_STATE for global
 // slot tracking across all Cloudflare PoPs. Falls back to caches.default cleanly.
@@ -29,66 +30,80 @@ function getIstSchedule(now = new Date()) {
   const mm = ist.getUTCMinutes();
   const ss = ist.getUTCSeconds();
   const mins = hh * 60 + mm;
-  const transTimes = "09:30;10:30;17:30;18:30";
+  const transTimes = "09:30;10:30;12:30;14:30;16:30;17:30;21:30";
 
   if (mins >= 570 && mins < 630) {
-    const slot = Math.floor((mins - 570) / 5);
+    const slot = Math.floor((mins - 570) / 10);
     return {
       dateStr,
       mode: "peak_morning",
       isActive: true,
-      delaySeconds: 300,
-      errorDelay: 300,
-      transInterval: 5,
+      delaySeconds: 600,
+      errorDelay: 600,
+      transInterval: 10,
       transTimes,
       slotKey: `${dateStr}:peakM:${slot}`,
-      ttlSeconds: 360,
+      ttlSeconds: 660,
     };
   }
   if (mins >= 630 && mins < 1050) {
-    const slot = Math.floor((mins - 630) / 60);
+    const slot = Math.floor((mins - 630) / 120);
     return {
       dateStr,
-      mode: "hourly_day",
+      mode: "midday_2h",
       isActive: true,
-      delaySeconds: 3600,
+      delaySeconds: 7200,
       errorDelay: 600,
-      transInterval: 60,
+      transInterval: 120,
       transTimes,
-      slotKey: `${dateStr}:hourD:${slot}`,
-      ttlSeconds: 3720,
+      slotKey: `${dateStr}:midday2h:${slot}`,
+      ttlSeconds: 7320,
     };
   }
   if (mins >= 1050 && mins < 1110) {
-    const slot = Math.floor((mins - 1050) / 5);
+    const slot = Math.floor((mins - 1050) / 10);
     return {
       dateStr,
       mode: "peak_evening",
       isActive: true,
-      delaySeconds: 300,
-      errorDelay: 300,
-      transInterval: 5,
+      delaySeconds: 600,
+      errorDelay: 600,
+      transInterval: 10,
       transTimes,
       slotKey: `${dateStr}:peakE:${slot}`,
-      ttlSeconds: 360,
+      ttlSeconds: 660,
     };
   }
   if (mins >= 1110 && mins < 1290) {
-    const slot = Math.floor((mins - 1110) / 60);
+    const secsUntil2130 = Math.max(60, (1290 - mins) * 60 - ss);
     return {
       dateStr,
-      mode: "hourly_evening",
-      isActive: true,
-      delaySeconds: 3600,
+      mode: "wait_night_final",
+      isActive: false,
+      delaySeconds: secsUntil2130,
       errorDelay: 600,
-      transInterval: 60,
+      transInterval: 0,
       transTimes,
-      slotKey: `${dateStr}:hourE:${slot}`,
-      ttlSeconds: 3720,
+      slotKey: `${dateStr}:waitNight`,
+      ttlSeconds: 10800,
+    };
+  }
+  if (mins >= 1290 && mins < 1320) {
+    const secsUntil0930 = Math.max(300, Math.min(43200, (1440 - mins + 570) * 60 - ss));
+    return {
+      dateStr,
+      mode: "night_final",
+      isActive: true,
+      delaySeconds: secsUntil0930,
+      errorDelay: 600,
+      transInterval: 0,
+      transTimes,
+      slotKey: `${dateStr}:nightFinal`,
+      ttlSeconds: 3600,
     };
   }
 
-  const minsUntil0930 = mins >= 1290 ? 1440 - mins + 570 : 570 - mins;
+  const minsUntil0930 = mins >= 1320 ? 1440 - mins + 570 : 570 - mins;
   const secsUntil0930 = Math.max(300, Math.min(43200, minsUntil0930 * 60 - ss));
   return {
     dateStr,
@@ -195,6 +210,18 @@ export default {
 
     // 2. Scheduled command dispatcher (0% Vercel CPU for all polls)
     if (path === "/iclock/getrequest" || path === "/iclock/getrequest.aspx") {
+      // Run active slot DATA QUERY ATTLOG first so schedule boundary transitions never skip a fetch
+      if (sched.isActive) {
+        const slotDone = await readState(env, `slot:${sn}:${sched.slotKey}`);
+        if (!slotDone) {
+          await writeState(env, `slot:${sn}:${sched.slotKey}`, "1", sched.ttlSeconds);
+          const cmdId = String((Math.floor(Date.now() / 1000) % 80000) + 10000);
+          return plainText(
+            `C:${cmdId}:DATA QUERY ATTLOG StartTime=${sched.dateStr} 00:00:00\tEndTime=${sched.dateStr} 23:59:59`
+          );
+        }
+      }
+
       const lastMode = await readState(env, `mode:${sn}`);
       if (lastMode !== sched.mode) {
         await writeState(env, `mode:${sn}`, sched.mode, 43200);
@@ -204,19 +231,6 @@ export default {
         const cmdId = String((Math.floor(Date.now() / 1000) % 80000) + 10000);
         return plainText(
           `C:${cmdId}:SET OPTION Delay=${sched.delaySeconds}\tErrorDelay=${sched.errorDelay}\tTransInterval=${sched.transInterval}\tRealtime=0`
-        );
-      }
-
-      if (!sched.isActive) {
-        return plainText("OK");
-      }
-
-      const slotDone = await readState(env, `slot:${sn}:${sched.slotKey}`);
-      if (!slotDone) {
-        await writeState(env, `slot:${sn}:${sched.slotKey}`, "1", sched.ttlSeconds);
-        const cmdId = String((Math.floor(Date.now() / 1000) % 80000) + 10000);
-        return plainText(
-          `C:${cmdId}:DATA QUERY ATTLOG StartTime=${sched.dateStr} 00:00:00\tEndTime=${sched.dateStr} 23:59:59`
         );
       }
 

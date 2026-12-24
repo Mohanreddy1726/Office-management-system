@@ -17,9 +17,9 @@ function plainText(body: string) {
 
 /**
  * Scheduled eSSL / ZKTeco ADMS command poll (`GET /iclock/getrequest?SN=<serial>`).
- * - 09:30-10:30 & 17:30-18:30 IST: every 5 mins
- * - 10:30-17:30 & 18:30-21:30 IST: every 60 mins
- * - 21:30-09:30 IST: sleep / off (0 syncs)
+ * - 09:30-10:30 & 17:30-18:30 IST: every 10 mins
+ * - 10:30-17:30 IST: every 120 mins
+ * - 18:30-21:30 IST: idle until 21:30; 21:30 IST: fetch once; 22:00-09:30 IST: sleep
  */
 export async function GET(req: NextRequest) {
   try {
@@ -53,6 +53,27 @@ export async function GET(req: NextRequest) {
           }
         }
 
+        // Trigger active slot query first so mode boundary transitions never miss a fetch
+        if (sched.isActive && existing.admsLastScheduleSlot !== sched.slotKey) {
+          const claimed = await BiometricDevice.findOneAndUpdate(
+            { _id: existing._id, admsLastScheduleSlot: { $ne: sched.slotKey } },
+            {
+              $set: {
+                admsLastScheduleSlot: sched.slotKey,
+                status: "Online",
+                lastSync: new Date(),
+                ...(sn ? { serialNumber: sn } : {}),
+              },
+            }
+          ).lean();
+          if (claimed) {
+            const cmdId = String((Math.floor(Date.now() / 1000) % 80000) + 10000);
+            return plainText(
+              `C:${cmdId}:DATA QUERY ATTLOG StartTime=${sched.dateStr} 00:00:00\tEndTime=${sched.dateStr} 23:59:59`
+            );
+          }
+        }
+
         // Apply dynamic hardware Delay & TransInterval whenever entering a new IST window
         if (existing.admsLastScheduleMode !== sched.mode || existing.admsPollingMode !== "scheduled") {
           await BiometricDevice.updateOne(
@@ -72,27 +93,6 @@ export async function GET(req: NextRequest) {
           return plainText(
             `C:${cmdId}:SET OPTION Delay=${sched.delaySeconds}\tErrorDelay=${sched.errorDelay}\tTransInterval=${sched.transInterval}\tRealtime=0`
           );
-        }
-
-        // Trigger at most one DATA QUERY ATTLOG per active 5-min / 60-min slot
-        if (sched.isActive && existing.admsLastScheduleSlot !== sched.slotKey) {
-          const claimed = await BiometricDevice.findOneAndUpdate(
-            { _id: existing._id, admsLastScheduleSlot: { $ne: sched.slotKey } },
-            {
-              $set: {
-                admsLastScheduleSlot: sched.slotKey,
-                status: "Online",
-                lastSync: new Date(),
-                ...(sn ? { serialNumber: sn } : {}),
-              },
-            }
-          ).lean();
-          if (claimed) {
-            const cmdId = String((Math.floor(Date.now() / 1000) % 80000) + 10000);
-            return plainText(
-              `C:${cmdId}:DATA QUERY ATTLOG StartTime=${sched.dateStr} 00:00:00\tEndTime=${sched.dateStr} 23:59:59`
-            );
-          }
         }
 
         const lastSyncMs = existing.lastSync ? new Date(existing.lastSync).getTime() : 0;
