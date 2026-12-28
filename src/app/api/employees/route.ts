@@ -217,7 +217,7 @@ export async function POST(req: NextRequest) {
     const specialAllowance = 0;
 
     const personalEmail = (body.personalEmail || "").toLowerCase().trim();
-    const workEmail = (body.workEmail || body.email || personalEmail).toLowerCase().trim();
+    const workEmail = (personalEmail || body.workEmail || body.email || "").toLowerCase().trim();
     const primaryEmail = personalEmail || workEmail;
 
     if (!primaryEmail) {
@@ -227,7 +227,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const loginEmail = (body.loginEmail || personalEmail || workEmail).toLowerCase().trim();
+    const loginEmail = (personalEmail || body.loginEmail || workEmail).toLowerCase().trim();
     const loginPassword = body.loginPassword || `GvkEmp@${Math.floor(1000 + Math.random() * 9000)}`;
     const userRole = body.role || "employee";
     const shouldSendVerification = body.sendVerification !== false;

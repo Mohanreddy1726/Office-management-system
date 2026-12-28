@@ -55,13 +55,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const cleanPersonalEmail = String(body.personalEmail || "").trim().toLowerCase();
+
     const response = await createEmployeeWithOnboarding(
       {
         ...body,
+        personalEmail: cleanPersonalEmail,
         monthlySalary: cleanMonthly,
         annualCTC: Math.round(cleanMonthly * 12),
-        workEmail: body.personalEmail,
-        loginEmail: body.personalEmail,
+        workEmail: cleanPersonalEmail,
+        loginEmail: cleanPersonalEmail,
         role: "employee",
         sendVerification: true,
       },

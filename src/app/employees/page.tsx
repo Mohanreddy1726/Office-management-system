@@ -1000,7 +1000,6 @@ function AddEmployeeDialog({
   const [joining, setJoining] = useState("");
   const [statusChoice, setStatusChoice] = useState<"Active" | "Probation">("Active");
   const [probationMonths, setProbationMonths] = useState("3");
-  const [workEmail, setWorkEmail] = useState("");
   const [biometricId, setBiometricId] = useState("");
   const [weekOffModeOverride, setWeekOffModeOverride] = useState<"auto" | "fixed" | "flexible">("auto");
   const [weekOffDay, setWeekOffDay] = useState("Sunday");
@@ -1026,9 +1025,6 @@ function AddEmployeeDialog({
   const [paymentMethod, setPaymentMethod] = useState("");
 
   // 6. Login Credentials & Access
-  const [loginEmail, setLoginEmail] = useState("");
-  const [workEmailEdited, setWorkEmailEdited] = useState(false);
-  const [loginEmailEdited, setLoginEmailEdited] = useState(false);
   const [loginPassword, setLoginPassword] = useState("");
   const [userRole, setUserRole] = useState<Role>("employee");
   const [sendVerification, setSendVerification] = useState(true);
@@ -1036,8 +1032,6 @@ function AddEmployeeDialog({
 
   const handlePersonalEmailChange = (val: string) => {
     setPersonalEmail(val);
-    if (!workEmailEdited) setWorkEmail(val);
-    if (!loginEmailEdited) setLoginEmail(val);
   };
 
   // Auto-format Aadhaar Card as 12 digits: "XXXX XXXX XXXX"
@@ -1087,7 +1081,6 @@ function AddEmployeeDialog({
     setJoining("");
     setStatusChoice("Active");
     setProbationMonths("3");
-    setWorkEmail("");
     setBiometricId("");
     setWeekOffModeOverride("auto");
     setWeekOffDay("Sunday");
@@ -1105,9 +1098,6 @@ function AddEmployeeDialog({
     setAccountNumber("");
     setIfscCode("");
     setPaymentMethod("");
-    setLoginEmail("");
-    setWorkEmailEdited(false);
-    setLoginEmailEdited(false);
     setLoginPassword("");
     setUserRole("employee");
     setSendVerification(true);
@@ -1151,8 +1141,8 @@ function AddEmployeeDialog({
       setActiveTab("personal");
       return;
     }
-    const workClean = (workEmail.trim() || personalClean).toLowerCase();
-    const loginClean = (loginEmail.trim() || personalClean || workClean).toLowerCase();
+    const workClean = personalClean;
+    const loginClean = personalClean;
     const acc = accountNumber.trim();
     const resolvedWeekOff = getEmployeeWeekOffPolicy({
       department,
@@ -1581,16 +1571,13 @@ function AddEmployeeDialog({
               )}
 
               <div className="col-span-1 sm:col-span-2">
-                <Field label="Official Corporate Work Email" hint="Auto-synced from Step 1 Personal Email (editable if different)">
+                <Field label="Official Corporate Work Email" hint="Uses the Step 1 Personal Email automatically">
                   <Input
                     type="email"
-                    value={workEmail}
-                    onChange={(e) => {
-                      setWorkEmailEdited(true);
-                      setWorkEmail(e.target.value);
-                    }}
+                    readOnly
+                    value={personalEmail}
                     placeholder="Auto-filled from Personal Email"
-                    className="h-9 text-xs"
+                    className="h-9 text-xs font-mono bg-muted/40 text-foreground"
                   />
                 </Field>
               </div>
@@ -1898,16 +1885,13 @@ function AddEmployeeDialog({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Work Login Email" required hint="Auto-synced from Personal Email (used to sign in to the portal)">
+              <Field label="Work Login Email" required hint="Uses the Step 1 Personal Email automatically to sign in">
                 <Input
                   type="email"
-                  value={loginEmail || personalEmail || workEmail}
-                  onChange={(e) => {
-                    setLoginEmailEdited(true);
-                    setLoginEmail(e.target.value);
-                  }}
+                  readOnly
+                  value={personalEmail}
                   placeholder="Auto-filled from Personal Email"
-                  className="h-9 text-xs font-mono"
+                  className="h-9 text-xs font-mono bg-muted/40 text-foreground"
                 />
               </Field>
 
@@ -1982,7 +1966,7 @@ function AddEmployeeDialog({
 
                 <div className="border-t border-border/60 pt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
                   <div>
-                    Verification target: <span className="font-semibold text-foreground">{personalEmail || workEmail || "Employee email"}</span>
+                    Verification target: <span className="font-semibold text-foreground">{personalEmail || "Employee email"}</span>
                   </div>
                   <div>
                     Status on verification:{" "}

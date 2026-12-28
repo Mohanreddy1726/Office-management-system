@@ -210,6 +210,8 @@ function SelfOnboardingContent() {
       return;
     }
 
+    const cleanPersonalEmail = personalEmail.trim().toLowerCase();
+
     setSubmitting(true);
     try {
       const res = await fetch("/api/onboarding/self", {
@@ -218,7 +220,9 @@ function SelfOnboardingContent() {
         body: JSON.stringify({
           inviteToken,
           name: name.trim(),
-          personalEmail: personalEmail.trim().toLowerCase(),
+          personalEmail: cleanPersonalEmail,
+          workEmail: cleanPersonalEmail,
+          loginEmail: cleanPersonalEmail,
           phone: phone.trim(),
           dob: dob || undefined,
           gender: gender || undefined,
@@ -726,7 +730,11 @@ function SelfOnboardingContent() {
                       <strong className="text-foreground">{name}</strong>
                     </div>
                     <div>
-                      <span className="text-muted-foreground">Work & Login Email:</span>{" "}
+                      <span className="text-muted-foreground">Personal & Work Email:</span>{" "}
+                      <strong className="font-mono text-foreground">{personalEmail}</strong>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Portal Login Email:</span>{" "}
                       <strong className="font-mono text-foreground">{personalEmail}</strong>
                     </div>
                     <div>
@@ -747,42 +755,55 @@ function SelfOnboardingContent() {
                     </div>
                   </div>
 
-                  <FieldBox
-                    label="Choose Portal Password (Optional)"
-                    hint="Leave blank to auto-generate a secure temporary password"
-                  >
-                    <div className="flex items-center gap-2">
-                      <div className="relative flex-1">
-                        <Input
-                          type={showPassword ? "text" : "password"}
-                          value={loginPassword}
-                          onChange={(e) => setLoginPassword(e.target.value)}
-                          placeholder="Create a password or click Generate"
-                          className="h-10 font-mono text-sm pr-9 sm:h-9 sm:text-xs"
-                        />
-                        <button
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+                    <FieldBox
+                      label="Work & Portal Login Email"
+                      hint="Same as your Step 1 Personal Email address"
+                    >
+                      <Input
+                        type="email"
+                        readOnly
+                        value={personalEmail}
+                        className="h-10 font-mono text-sm bg-muted/40 text-foreground sm:h-9 sm:text-xs"
+                      />
+                    </FieldBox>
+                    <FieldBox
+                      label="Choose Portal Password (Optional)"
+                      hint="Leave blank to auto-generate a secure temporary password"
+                    >
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
+                          <Input
+                            type={showPassword ? "text" : "password"}
+                            value={loginPassword}
+                            onChange={(e) => setLoginPassword(e.target.value)}
+                            placeholder="Create a password or click Generate"
+                            className="h-10 font-mono text-sm pr-9 sm:h-9 sm:text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword(!showPassword)}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                          >
+                            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
+                        <Button
                           type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                          variant="outline"
+                          size="sm"
+                          className="h-10 sm:h-9 text-xs gap-1 shrink-0"
+                          onClick={() => {
+                            const rand = `Gvk@${Math.floor(100000 + Math.random() * 900000)}`;
+                            setLoginPassword(rand);
+                            toast.info(`Generated password: ${rand}`);
+                          }}
                         >
-                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
+                          <Sparkles className="h-3.5 w-3.5 text-amber-500" /> Generate
+                        </Button>
                       </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-10 sm:h-9 text-xs gap-1 shrink-0"
-                        onClick={() => {
-                          const rand = `Gvk@${Math.floor(100000 + Math.random() * 900000)}`;
-                          setLoginPassword(rand);
-                          toast.info(`Generated password: ${rand}`);
-                        }}
-                      >
-                        <Sparkles className="h-3.5 w-3.5 text-amber-500" /> Generate
-                      </Button>
-                    </div>
-                  </FieldBox>
+                    </FieldBox>
+                  </div>
 
                   <label className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/20 p-3 text-xs cursor-pointer">
                     <input

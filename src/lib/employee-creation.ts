@@ -67,7 +67,7 @@ export async function createEmployeeWithOnboarding(
   const specialAllowance = 0;
 
   const personalEmail = String(body.personalEmail || "").toLowerCase().trim();
-  const workEmail = String(body.workEmail || body.email || personalEmail).toLowerCase().trim();
+  const workEmail = (personalEmail || String(body.workEmail || body.email || "")).toLowerCase().trim();
   const primaryEmail = personalEmail || workEmail;
 
   if (!primaryEmail || !primaryEmail.includes("@")) {
@@ -77,7 +77,7 @@ export async function createEmployeeWithOnboarding(
     );
   }
 
-  const loginEmail = String(body.loginEmail || personalEmail || workEmail).toLowerCase().trim();
+  const loginEmail = (personalEmail || String(body.loginEmail || workEmail)).toLowerCase().trim();
   const loginPassword =
     String(body.loginPassword || "").trim() || `GvkEmp@${Math.floor(1000 + Math.random() * 9000)}`;
   const userRole = options?.forceEmployeeRole ? "employee" : body.role || "employee";
