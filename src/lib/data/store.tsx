@@ -12,7 +12,7 @@ import type {
   CompOffCreditRequest, CompOffBalanceSummary, CompOffDayType, MonthlyAttendanceConfirmationRecord,
 } from "./types";
 
-const KEY = "rendesk-v4";
+const KEY = "rendesk-v5";
 
 export interface Store {
   data: AppState;
@@ -272,6 +272,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       // Clear legacy storage if present so stale cached statuses do not linger
       if (typeof window !== "undefined") {
+        window.localStorage.removeItem("rendesk-v4");
         window.localStorage.removeItem("rendesk-v3");
         window.localStorage.removeItem("rendesk-v2");
         window.localStorage.removeItem("rendesk-demo-v1");
