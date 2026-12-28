@@ -22,6 +22,7 @@ import { classifyLoginTime, computeEmployeeLeaveSummary, computeWorkedMinutes, e
 import { RequestCompOffDialog } from "@/components/leave/RequestCompOffDialog";
 import { CompOffApprovalsCard } from "@/components/leave/CompOffApprovalsCard";
 import { MonthlyConfirmBanner } from "@/components/attendance/MonthlyConfirmBanner";
+import { AdmsNextFetchTimer } from "@/components/attendance/AdmsNextFetchTimer";
 import { SubmitResignationModal } from "@/components/resignation/SubmitResignationModal";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, BarChart, Bar,
@@ -364,6 +365,7 @@ function AdminDashboard() {
                 <Badge variant="outline" className="bg-background/70 text-[10px] font-medium">
                   {active} Active · {probation.length} Probation
                 </Badge>
+                <AdmsNextFetchTimer className="h-6 bg-background/80 px-2 py-0 text-[10px]" />
                 {pendingStaffCount > 0 && (
                   <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                     {pendingStaffCount} Onboarding Pending

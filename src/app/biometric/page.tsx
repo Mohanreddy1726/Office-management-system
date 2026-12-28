@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { AppShell } from "@/components/shell";
+import { AdmsNextFetchTimer } from "@/components/attendance/AdmsNextFetchTimer";
 import {
   Fingerprint, Plus, RefreshCw, Upload, Wifi, AlertTriangle,
   CheckCircle2, Cpu, Building2, Calendar, ArrowUpRight, Search,
@@ -417,16 +418,19 @@ export default function BiometricPage() {
           actions={
             <>
               {isAdmin && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={cloudSyncing}
-                  className="gap-1.5 text-xs shadow-sm border-sky-500/30 bg-sky-500/5 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-400"
-                  onClick={handleCloudSync}
-                >
-                  <Cloud className={cn("h-3.5 w-3.5", cloudSyncing && "animate-pulse text-sky-500")} />
-                  {cloudSyncing ? "Cloud Syncing..." : "Cloud Sync"}
-                </Button>
+                <>
+                  <AdmsNextFetchTimer />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={cloudSyncing}
+                    className="gap-1.5 text-xs shadow-sm border-sky-500/30 bg-sky-500/5 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-400"
+                    onClick={handleCloudSync}
+                  >
+                    <Cloud className={cn("h-3.5 w-3.5", cloudSyncing && "animate-pulse text-sky-500")} />
+                    {cloudSyncing ? "Cloud Syncing..." : "Cloud Sync"}
+                  </Button>
+                </>
               )}
               <Button
                 variant="outline"

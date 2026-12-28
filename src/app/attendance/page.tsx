@@ -9,6 +9,7 @@ import { Sel, Person, useScope, useNames } from "@/components/form-bits";
 import { BRANCHES, type Branch, type AttendanceRecord, type AttendanceCorrection, type Shift, type Holiday } from "@/lib/data/types";
 import { fmtDate, attColor, initials, avatarColor } from "@/lib/format";
 import { GVK_POLICY, computeWorkedMinutes } from "@/lib/policies";
+import { AdmsNextFetchTimer } from "@/components/attendance/AdmsNextFetchTimer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -687,16 +688,19 @@ export default function AttendancePage() {
                     {syncingBiometric ? "Syncing Biometric..." : "Sync Biometric"}
                   </Button>
                   {isAdmin && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={cloudSyncing || syncingBiometric}
-                      className="gap-1.5 text-xs shadow-sm border-sky-500/30 bg-sky-500/5 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-400"
-                      onClick={handleCloudSync}
-                    >
-                      <Cloud className={cn("h-3.5 w-3.5", cloudSyncing && "animate-pulse text-sky-500")} />
-                      {cloudSyncing ? "Cloud Syncing..." : "Cloud Sync"}
-                    </Button>
+                    <>
+                      <AdmsNextFetchTimer />
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={cloudSyncing || syncingBiometric}
+                        className="gap-1.5 text-xs shadow-sm border-sky-500/30 bg-sky-500/5 text-sky-700 hover:bg-sky-500/10 hover:text-sky-800 dark:text-sky-400"
+                        onClick={handleCloudSync}
+                      >
+                        <Cloud className={cn("h-3.5 w-3.5", cloudSyncing && "animate-pulse text-sky-500")} />
+                        {cloudSyncing ? "Cloud Syncing..." : "Cloud Sync"}
+                      </Button>
+                    </>
                   )}
                   <Button
                     variant="outline"

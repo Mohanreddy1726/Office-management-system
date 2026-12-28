@@ -149,3 +149,84 @@ export function getAdmsScheduleState(now: Date = new Date()): AdmsScheduleState 
     ttlSeconds: 43200,
   };
 }
+
+// Daily IST ADMS fetch minutes: 09:30-10:20 (10m), 10:30-16:30 (120m), 17:30-18:20 (10m), 21:30 (once)
+const DAILY_FETCH_MINUTES = [
+  570, 580, 590, 600, 610, 620,
+  630, 750, 870, 990,
+  1050, 1060, 1070, 1080, 1090, 1100,
+  1290,
+] as const;
+
+function formatIstMinutes12h(totalMins: number): string {
+  const h24 = Math.floor(totalMins / 60) % 24;
+  const m = totalMins % 60;
+  const period = h24 >= 12 ? "pm" : "am";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${period}`;
+}
+
+export interface NextAdmsFetchInfo {
+  mode: AdmsScheduleMode;
+  windowLabel: string;
+  nextFetchTimeLabel: string;
+  isTomorrow: boolean;
+  remainingSeconds: number;
+  countdownText: string;
+}
+
+/**
+ * Pure client/server calculation of the next scheduled ADMS attendance fetch time in IST.
+ * Zero network or database calls.
+ */
+export function getNextAdmsFetchInfo(now: Date = new Date()): NextAdmsFetchInfo {
+  const sched = getAdmsScheduleState(now);
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  const hh = ist.getUTCHours();
+  const mm = ist.getUTCMinutes();
+  const ss = ist.getUTCSeconds();
+  const nowSecOfDay = (hh * 60 + mm) * 60 + ss;
+
+  let nextSlotMins: number | null = null;
+  for (const slotMins of DAILY_FETCH_MINUTES) {
+    if (slotMins * 60 > nowSecOfDay) {
+      nextSlotMins = slotMins;
+      break;
+    }
+  }
+
+  const isTomorrow = nextSlotMins === null;
+  const targetMins = nextSlotMins ?? DAILY_FETCH_MINUTES[0];
+  const remainingSeconds = isTomorrow
+    ? 86400 - nowSecOfDay + targetMins * 60
+    : targetMins * 60 - nowSecOfDay;
+
+  const h = Math.floor(remainingSeconds / 3600);
+  const m = Math.floor((remainingSeconds % 3600) / 60);
+  const s = remainingSeconds % 60;
+  const countdownText =
+    h > 0
+      ? `${h}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`
+      : `${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
+
+  const windowLabel =
+    sched.mode === "peak_morning" || sched.mode === "peak_evening"
+      ? "10m Peak"
+      : sched.mode === "midday_2h"
+      ? "2h Mid-Day"
+      : sched.mode === "wait_night_final"
+      ? "9:30 PM Catch"
+      : "Overnight Sleep";
+
+  const timeStr = formatIstMinutes12h(targetMins);
+  const nextFetchTimeLabel = isTomorrow ? `Tomorrow ${timeStr}` : `${timeStr} IST`;
+
+  return {
+    mode: sched.mode,
+    windowLabel,
+    nextFetchTimeLabel,
+    isTomorrow,
+    remainingSeconds,
+    countdownText,
+  };
+}
