@@ -26,6 +26,37 @@ export async function verifySessionToken(token: string): Promise<SessionPayload 
   }
 }
 
+export interface OnboardingInvitePayload {
+  scope: "self_onboarding";
+  issuedBy: string;
+  issuedByName?: string;
+}
+
+export async function signSelfOnboardingInviteToken(
+  payload: Omit<OnboardingInvitePayload, "scope">,
+  expiresIn = "30d"
+): Promise<string> {
+  return await new SignJWT({ scope: "self_onboarding", ...payload })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime(expiresIn)
+    .sign(secretKey);
+}
+
+export async function verifySelfOnboardingInviteToken(
+  token: string
+): Promise<OnboardingInvitePayload | null> {
+  try {
+    const { payload } = await jwtVerify(token, secretKey, {
+      algorithms: ["HS256"],
+    });
+    if ((payload as any)?.scope !== "self_onboarding") return null;
+    return payload as unknown as OnboardingInvitePayload;
+  } catch {
+    return null;
+  }
+}
+
 export async function getCurrentUser(): Promise<SessionPayload | null> {
   try {
     const cookieStore = cookies();

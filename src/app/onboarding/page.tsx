@@ -18,11 +18,12 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { toast } from "sonner";
 import { AppShell } from "@/components/shell";
 import { SubmitResignationModal } from "@/components/resignation/SubmitResignationModal";
+import { ShareOnboardingDialog } from "@/components/employees/ShareOnboardingDialog";
 import {
   UserPlus, LogOut, ListChecks, History, Check, X,
   LayoutGrid, List, Mail, Calendar, Building2, Shield,
   ArrowUpRight, AlertCircle, FileCheck2, Clock, CheckCircle2,
-  Send, UserCheck, Briefcase, Download, Plus, Phone, Sparkles, AlertTriangle, Loader2
+  Send, UserCheck, Briefcase, Download, Plus, Phone, Sparkles, AlertTriangle, Loader2, Share2
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +47,7 @@ export default function OnboardingPage() {
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [taskOpen, setTaskOpen] = useState(false);
   const [resignOpen, setResignOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const filteredJoiners = useMemo(() => {
     if (!q.trim()) return data.joiners;
@@ -251,6 +253,16 @@ export default function OnboardingPage() {
         <PageHeader
           title="Onboarding & Exit"
           description="Joiner checklists, exit clearance workflows, and complete employee lifecycle tracking."
+          actions={
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setShareOpen(true)}
+              className="gap-1.5 text-xs border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
+            >
+              <Share2 className="h-3.5 w-3.5" /> Share Self-Onboarding Form
+            </Button>
+          }
         />
 
         {/* Top KPIs */}
@@ -444,6 +456,9 @@ export default function OnboardingPage() {
           open={resignOpen}
           onOpenChange={setResignOpen}
         />
+
+        {/* Shareable Self-Onboarding Link Dialog */}
+        <ShareOnboardingDialog open={shareOpen} onOpenChange={setShareOpen} />
       </div>
     </AppShell>
   );
@@ -1048,13 +1063,20 @@ function ScheduleJoinerDialog({
                 className="h-9"
               />
             </Field>
-            <div className="col-span-2">
-              <Field label="Annual Offered CTC (₹)" hint="Zero PF & Zero ESI applied by company policy">
+            <div className="col-span-2 grid grid-cols-2 gap-3">
+              <Field label="Monthly Offered Salary (₹)" hint="Yearly CTC auto-calculates × 12">
                 <Input
                   value={ctc}
                   onChange={(e) => setCtc(e.target.value.replace(/\D/g, ""))}
-                  placeholder="1200000"
+                  placeholder="25000"
                   className="h-9 font-semibold"
+                />
+              </Field>
+              <Field label="Yearly Offered CTC (₹)" hint="Monthly Salary × 12">
+                <Input
+                  readOnly
+                  value={ctc ? `₹${(Number(ctc) * 12).toLocaleString("en-IN")}` : "₹0"}
+                  className="h-9 bg-muted/40 font-mono font-semibold"
                 />
               </Field>
             </div>
@@ -1146,7 +1168,7 @@ function ScheduleJoinerDialog({
                   personalEmail,
                   phone,
                   buddy,
-                  ctc: Number(ctc) || 0,
+                  ctc: (Number(ctc) || 0) * 12,
                   equipmentAllocation: eq,
                   checklistCompletion: 25,
                 });

@@ -20,12 +20,13 @@ import { toast } from "sonner";
 import { fmtDate, inr, tenure, initials } from "@/lib/format";
 import { AppShell } from "@/components/shell";
 import { DeleteEmployeeDialog } from "@/components/employees/DeleteEmployeeDialog";
+import { ShareOnboardingDialog } from "@/components/employees/ShareOnboardingDialog";
 import { AvatarUploadField } from "@/components/employees/AvatarUploadField";
 import {
   Download, Plus, Users, LayoutGrid, List, Mail, Phone, Building2,
   ArrowUpRight, Key, Trash2, BarChart3, Activity, Shield, CheckCircle2,
   Lock, AlertTriangle, GraduationCap, Briefcase, CreditCard, User, Landmark,
-  ChevronRight, ChevronLeft, Check, Sparkles, FileText, ShieldCheck, Eye, EyeOff, Loader2, Calendar, Fingerprint
+  ChevronRight, ChevronLeft, Check, Sparkles, FileText, ShieldCheck, Eye, EyeOff, Loader2, Calendar, Fingerprint, Share2
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -87,6 +88,7 @@ export default function EmployeesPage() {
   };
   const [view, setView] = useState<"cards" | "table">("cards");
   const [openAdd, setOpenAdd] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [resetEmp, setResetEmp] = useState<Employee | null>(null);
   const [deleteEmp, setDeleteEmp] = useState<Employee | null>(null);
 
@@ -259,9 +261,19 @@ export default function EmployeesPage() {
                 <Download className="h-3.5 w-3.5" /> Export CSV
               </Button>
               {isAdmin && (
-                <Button size="sm" className="gap-1.5 text-xs" onClick={() => setOpenAdd(true)}>
-                  <Plus className="h-3.5 w-3.5" /> Add Employee
-                </Button>
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 text-xs border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
+                    onClick={() => setShareOpen(true)}
+                  >
+                    <Share2 className="h-3.5 w-3.5" /> Share Onboarding Link
+                  </Button>
+                  <Button size="sm" className="gap-1.5 text-xs" onClick={() => setOpenAdd(true)}>
+                    <Plus className="h-3.5 w-3.5" /> Add Employee
+                  </Button>
+                </>
               )}
             </div>
           }
@@ -401,6 +413,9 @@ export default function EmployeesPage() {
             onRowClick={(r) => router.push(`/employees/${r.id}`)}
           />
         )}
+
+        {/* Shareable Onboarding Form Dialog */}
+        <ShareOnboardingDialog open={shareOpen} onOpenChange={setShareOpen} />
 
         {/* Add Employee Dialog */}
         <AddEmployeeDialog
@@ -1003,7 +1018,7 @@ function AddEmployeeDialog({
   const [skills, setSkills] = useState("");
 
   // 5. Compensation & Banking (No PF & No ESI)
-  const [ctc, setCtc] = useState("");
+  const [monthlySalary, setMonthlySalary] = useState("");
   const [salaryStructureId, setSalaryStructureId] = useState("");
   const [bankName, setBankName] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
@@ -1040,13 +1055,14 @@ function AddEmployeeDialog({
     setName(val);
   };
 
-  const calculatedMonthly = Math.round((Number(ctc) || 0) / 12);
+  const calculatedMonthly = Math.max(0, Math.round(Number(monthlySalary) || 0));
+  const calculatedAnnual = calculatedMonthly * 12;
   const cleanAadhaar = aadhaarNumber.replace(/\s+/g, "");
   const valid =
     name.trim().length >= 2 &&
     designation.trim().length >= 2 &&
     phone.trim().length >= 8 &&
-    Number(ctc) > 0 &&
+    calculatedMonthly > 0 &&
     cleanAadhaar.length === 12;
 
   const resetForm = () => {
@@ -1083,7 +1099,7 @@ function AddEmployeeDialog({
     setPreviousCompany("");
     setPreviousDesignation("");
     setSkills("");
-    setCtc("");
+    setMonthlySalary("");
     setSalaryStructureId("");
     setBankName("");
     setAccountNumber("");
@@ -1114,7 +1130,7 @@ function AddEmployeeDialog({
       return;
     }
     if (!valid) {
-      toast.error("Please fill in required fields: Full Name, Designation, Phone, 12-digit Aadhaar, and Annual CTC");
+      toast.error("Please fill in required fields: Full Name, Designation, Phone, 12-digit Aadhaar, and Monthly Salary");
       return;
     }
 
@@ -1192,7 +1208,8 @@ function AddEmployeeDialog({
         skills: skills.trim(),
 
         // Compensation & Banking (No PF & No ESI)
-        annualCTC: Number(ctc) || 0,
+        monthlySalary: calculatedMonthly,
+        annualCTC: calculatedAnnual,
         monthlyGross: calculatedMonthly,
         salaryStructureId: salaryStructureId || undefined,
         bankName: bankName.trim(),
@@ -1771,19 +1788,19 @@ function AddEmployeeDialog({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Annual Basic Salary / CTC (₹)" required>
+              <Field label="Monthly Basic Salary (₹)" required hint="Enter monthly pay (Yearly CTC auto-calculates × 12)">
                 <Input
                   type="number"
-                  value={ctc}
-                  onChange={(e) => setCtc(e.target.value)}
-                  placeholder="e.g. 600000"
+                  value={monthlySalary}
+                  onChange={(e) => setMonthlySalary(e.target.value)}
+                  placeholder="e.g. 25000"
                   className="h-9 text-xs font-mono font-semibold"
                 />
               </Field>
 
-              <Field label="Monthly Basic Salary (₹)" hint="Auto-computed: Annual Salary ÷ 12 (No Deductions / Allowances)">
+              <Field label="Yearly Basic Salary / Annual CTC (₹)" hint="Auto-computed: Monthly Salary × 12 (No Deductions)">
                 <Input
-                  value={calculatedMonthly ? inr(calculatedMonthly) : ""}
+                  value={calculatedAnnual ? inr(calculatedAnnual) : "₹0"}
                   placeholder="₹0"
                   disabled
                   className="h-9 text-xs bg-muted/40 font-mono font-bold text-foreground"
