@@ -198,8 +198,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const annualCtc = Number(body.annualCTC || body.annualCtc) || 0;
-    const monthlyGross = Math.round(annualCtc / 12);
+    const rawMonthly = Number(body.monthlySalary ?? body.monthlyGross);
+    const rawAnnual = Number(body.annualCTC ?? body.annualCtc);
+    const monthlyGross =
+      Number.isFinite(rawMonthly) && rawMonthly > 0
+        ? Math.round(rawMonthly)
+        : Number.isFinite(rawAnnual) && rawAnnual > 0
+        ? Math.round(rawAnnual / 12)
+        : 0;
+    const annualCtc =
+      Number.isFinite(rawMonthly) && rawMonthly > 0
+        ? Math.round(monthlyGross * 12)
+        : Number.isFinite(rawAnnual) && rawAnnual > 0
+        ? Math.round(rawAnnual)
+        : 0;
     const basic = monthlyGross;
     const hra = 0;
     const specialAllowance = 0;
