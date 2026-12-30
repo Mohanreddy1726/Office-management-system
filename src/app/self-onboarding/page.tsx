@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { AvatarUploadField } from "@/components/employees/AvatarUploadField";
 
 type StepNum = 1 | 2 | 3 | 4;
 
@@ -54,6 +55,7 @@ function SelfOnboardingContent() {
   } | null>(null);
 
   // Step 1: Personal & KYC
+  const [avatarUrl, setAvatarUrl] = useState("");
   const [name, setName] = useState("");
   const [personalEmail, setPersonalEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -219,6 +221,7 @@ function SelfOnboardingContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           inviteToken,
+          avatarUrl: avatarUrl || undefined,
           name: name.trim(),
           personalEmail: cleanPersonalEmail,
           workEmail: cleanPersonalEmail,
@@ -416,6 +419,13 @@ function SelfOnboardingContent() {
                       Your Personal Email will also be used as your official Work Email, Portal Login, and verification target.
                     </p>
                   </div>
+
+                  <AvatarUploadField
+                    value={avatarUrl}
+                    onChange={setAvatarUrl}
+                    name={name}
+                    disabled={submitting}
+                  />
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
                     <FieldBox label="Full Legal Name" required>
@@ -725,6 +735,19 @@ function SelfOnboardingContent() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border border-border bg-muted/30 p-3.5 text-xs">
+                    {avatarUrl && (
+                      <div className="sm:col-span-2 flex items-center gap-3 pb-2 border-b border-border/60">
+                        <img
+                          src={avatarUrl}
+                          alt={name || "Employee photo"}
+                          className="h-12 w-12 rounded-xl object-cover border border-border shrink-0"
+                        />
+                        <div>
+                          <p className="font-semibold text-foreground">{name}</p>
+                          <p className="text-[11px] text-emerald-700 dark:text-emerald-400">Profile photo attached</p>
+                        </div>
+                      </div>
+                    )}
                     <div>
                       <span className="text-muted-foreground">Full Name:</span>{" "}
                       <strong className="text-foreground">{name}</strong>
