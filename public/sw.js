@@ -1,5 +1,5 @@
 // RenDesk Service Worker - PWA Offline & Mobile Performance
-const CACHE_NAME = "rendesk-pwa-v2";
+const CACHE_NAME = "rendesk-pwa-v3";
 const STATIC_ASSETS = [
   "/",
   "/favicon.svg",

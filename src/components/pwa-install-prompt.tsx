@@ -42,17 +42,23 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
 
     // 2. Check if already running in standalone mode (PWA installed)
     const checkStandalone = () => {
-      const isDisplayStandalone = window.matchMedia("(display-mode: standalone)").matches;
-      const isIosStandalone = (window.navigator as any).standalone === true;
-      const standalone = isDisplayStandalone || isIosStandalone;
-      setIsStandalone(standalone);
-      return standalone;
+      try {
+        const isDisplayStandalone =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(display-mode: standalone)").matches;
+        const isIosStandalone = (window.navigator as any)?.standalone === true;
+        const standalone = isDisplayStandalone || isIosStandalone;
+        setIsStandalone(standalone);
+        return standalone;
+      } catch {
+        return false;
+      }
     };
 
     const standalone = checkStandalone();
 
     // 3. Detect iOS device
-    const userAgent = window.navigator.userAgent.toLowerCase();
+    const userAgent = (window.navigator?.userAgent || "").toLowerCase();
     const isIosDevice = /iphone|ipad|ipod/.test(userAgent);
     setIsIos(isIosDevice);
 
@@ -60,11 +66,12 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e);
-      // Check if user dismissed banner recently
-      const dismissed = localStorage.getItem("rendesk-pwa-dismissed");
-      if (!standalone && (!dismissed || Date.now() - Number(dismissed) > 86400000 * 3)) {
-        setShowBanner(true);
-      }
+      try {
+        const dismissed = window.localStorage?.getItem("rendesk-pwa-dismissed");
+        if (!standalone && (!dismissed || Date.now() - Number(dismissed) > 86400000 * 3)) {
+          setShowBanner(true);
+        }
+      } catch {}
     };
 
     window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
@@ -97,7 +104,9 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
 
   const dismissBanner = () => {
     setShowBanner(false);
-    localStorage.setItem("rendesk-pwa-dismissed", String(Date.now()));
+    try {
+      window.localStorage?.setItem("rendesk-pwa-dismissed", String(Date.now()));
+    } catch {}
   };
 
   return (

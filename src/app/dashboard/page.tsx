@@ -64,7 +64,42 @@ export default function DashboardPage() {
 function DashboardContent() {
   const { session, me, data } = useStore();
   if (session?.role === "employee") {
-    const currentMe = me() || data.employees.find((e) => e.id === session.userId) || data.employees[0];
+    const emailLower = session.email?.toLowerCase().trim();
+    const matched =
+      me() ||
+      data.employees.find(
+        (e) =>
+          (session.employeeId && e.id === session.employeeId) ||
+          e.id === session.userId ||
+          (emailLower &&
+            (e.personalEmail?.toLowerCase() === emailLower ||
+              e.workEmail?.toLowerCase() === emailLower))
+      );
+
+    const currentMe: Employee = matched || {
+      id: session.employeeId || session.userId || "EMP",
+      name: session.name || "Employee",
+      workEmail: session.email || "",
+      personalEmail: session.email || "",
+      phone: "",
+      dob: "",
+      gender: "",
+      address: "",
+      emergencyContact: "",
+      joiningDate: new Date().toISOString().slice(0, 10),
+      branch: (session.branch as Employee["branch"]) || "Hyderabad",
+      department: "Operations",
+      team: "Operations",
+      designation: "Employee",
+      employmentType: "Full-time",
+      managerId: null,
+      probationMonths: 0,
+      status: session.employeeStatus || "Active",
+      annualCTC: 0,
+      monthlyGross: 0,
+      salaryStructureId: "SS-STANDARD",
+    };
+
     return <EmployeeDashboard me={currentMe} />;
   }
   if (session?.role === "manager") return <ManagerDashboard />;
@@ -1820,7 +1855,7 @@ function EmployeeDashboard({ me }: { me: any }) {
                 {fmtDate(realTodayIso)}
               </p>
               <h1 className="truncate text-xl font-bold tracking-tight text-foreground sm:text-2xl">
-                {greeting}, {me.name.split(" ")[0]}
+                {greeting}, {(me?.name || session?.name || "Employee").split(" ")[0]}
               </h1>
               <p className="mt-0.5 truncate text-xs text-muted-foreground">
                 {me.designation} · {me.department}

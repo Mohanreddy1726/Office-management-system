@@ -1291,7 +1291,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setData(seedState());
         audit({ user: "Admin", action: "Reset data", module: "System", record: "All modules", outcome: "Success" });
       },
-      me: () => (session ? data.employees.find((e) => e.id === session.userId) ?? null : null),
+      me: () => {
+        if (!session) return null;
+        const emailLower = session.email?.toLowerCase().trim();
+        return (
+          data.employees.find(
+            (e) =>
+              (session.employeeId && e.id === session.employeeId) ||
+              e.id === session.userId ||
+              (emailLower &&
+                (e.personalEmail?.toLowerCase() === emailLower ||
+                  e.workEmail?.toLowerCase() === emailLower))
+          ) ?? null
+        );
+      },
       emp: (id) => data.employees.find((e) => e.id === id),
       can: (module, action) => {
         if (!session) return false;

@@ -1,15 +1,26 @@
 import type { Employee } from "@/lib/data/types";
 
-export const inr = (n: number, opts?: { compact?: boolean }) =>
-  opts?.compact
-    ? n >= 10000000
-      ? `₹${(n / 10000000).toFixed(2)} Cr`
-      : n >= 100000
-        ? `₹${(n / 100000).toFixed(2)} L`
-        : `₹${n.toLocaleString("en-IN")}`
-    : `₹${n.toLocaleString("en-IN")}`;
+export const inr = (n: number, opts?: { compact?: boolean }) => {
+  const safe = Number.isFinite(Number(n)) ? Number(n) : 0;
+  return opts?.compact
+    ? safe >= 10000000
+      ? `₹${(safe / 10000000).toFixed(2)} Cr`
+      : safe >= 100000
+        ? `₹${(safe / 100000).toFixed(2)} L`
+        : `₹${safe.toLocaleString("en-IN")}`
+    : `₹${safe.toLocaleString("en-IN")}`;
+};
 
-export const fmtDate = (d?: string) => (d ? new Date(d + "T00:00:00Z").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : "—");
+export const fmtDate = (d?: string) => {
+  if (!d) return "—";
+  try {
+    const dt = new Date(d.includes("T") ? d : d + "T00:00:00Z");
+    if (Number.isNaN(dt.getTime())) return d;
+    return dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+  } catch {
+    return d;
+  }
+};
 
 export const tenure = (from: string, to?: string) => {
   if (!from) return "—";
@@ -22,13 +33,18 @@ export const tenure = (from: string, to?: string) => {
   return months >= 12 ? `${Math.floor(months / 12)} yr ${months % 12} mo` : `${months} mo`;
 };
 
-export const initials = (name: string) =>
-  name.split(" ").filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("");
+export const initials = (name?: string) =>
+  String(name || "?")
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join("") || "?";
 
 const AVATAR_COLORS = ["#356AE6", "#16845B", "#5B61D6", "#D98E04", "#0E7490", "#B45309", "#7C3AED", "#BE185D", "#4D7C0F", "#183153"];
-export const avatarColor = (id: string) => {
+export const avatarColor = (id?: string) => {
   let h = 0;
-  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  for (const c of String(id || "EMP")) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return AVATAR_COLORS[h % AVATAR_COLORS.length];
 };
 
@@ -39,8 +55,8 @@ export const daysUntil = (d?: string) => {
 };
 
 export type BadgeTone = "success" | "warning" | "danger" | "info" | "neutral" | "primary";
-export function statusTone(status: string): BadgeTone {
-  const s = status.toLowerCase();
+export function statusTone(status?: string): BadgeTone {
+  const s = String(status || "").toLowerCase();
   if (/(pending|probation|awaiting|in progress|submitted|calculated|review|processing|sync|warning|sync pending|draft|fair|upcoming|open|clarification|not started|at risk)/.test(s)) return "warning";
   if (/(active|present|approved|confirmed|completed|verified|online|available|paid|finalized|locked|success|good|on track|closed)/.test(s)) return "success";
   if (/(absent|rejected|disputed|failure|damaged|inactive|offline|late|resigned|notice|blocked|retired|poor|failed|urgent)/.test(s)) return "danger";

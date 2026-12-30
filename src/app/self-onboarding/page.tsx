@@ -112,14 +112,14 @@ function SelfOnboardingContent() {
         const res = await fetch(`/api/onboarding/self?invite=${encodeURIComponent(inviteToken)}`, {
           cache: "no-store",
         });
-        const json = await res.json();
+        const json = await res.json().catch(() => null);
         if (!cancelled) {
-          if (res.ok && json.valid) {
+          if (res.ok && json?.valid) {
             setInviteValid(true);
             setInvitedBy(json.issuedByName || "HR Team");
           } else {
             setInviteValid(false);
-            setInviteError(json.error || "This onboarding link has expired or is invalid.");
+            setInviteError(json?.error || "This onboarding link has expired or is invalid.");
           }
         }
       } catch {
@@ -257,9 +257,9 @@ function SelfOnboardingContent() {
           loginPassword: loginPassword.trim() || undefined,
         }),
       });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        toast.error(json.error || "Could not submit onboarding details.");
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        toast.error(json?.error || "Could not submit onboarding details.");
         return;
       }
       setSubmittedResult({
