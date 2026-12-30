@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, createContext, useContext } from "react";
-import { Download, Share2, PlusSquare, X, Smartphone, CheckCircle } from "lucide-react";
+import { Download, Share2, PlusSquare, X, Smartphone, CheckCircle, MoreVertical, ExternalLink, Copy, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 interface PwaContextType {
@@ -24,11 +24,13 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
   const [showBanner, setShowBanner] = useState(false);
   const [isIos, setIsIos] = useState(false);
   const [showIosGuide, setShowIosGuide] = useState(false);
+  const [showAndroidGuide, setShowAndroidGuide] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
-    // 1. Register Service Worker
-    if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      window.addEventListener("load", () => {
+    // 1. Register Service Worker immediately if document already loaded (SPA / client hydration)
+    const registerSw = () => {
+      if (typeof window !== "undefined" && "serviceWorker" in navigator) {
         navigator.serviceWorker
           .register("/sw.js")
           .then((reg) => {
@@ -37,7 +39,13 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
           .catch((err) => {
             console.warn("[PWA] Service Worker registration failed:", err);
           });
-      });
+      }
+    };
+
+    if (typeof document !== "undefined" && document.readyState === "complete") {
+      registerSw();
+    } else if (typeof window !== "undefined") {
+      window.addEventListener("load", registerSw, { once: true });
     }
 
     // 2. Check if already running in standalone mode (PWA installed)
@@ -91,15 +99,32 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
 
   const promptInstall = async () => {
     if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      if (outcome === "accepted") {
-        setDeferredPrompt(null);
-        setShowBanner(false);
-      }
-    } else if (isIos && !isStandalone) {
-      setShowIosGuide(true);
+      try {
+        deferredPrompt.prompt();
+        const { outcome } = await deferredPrompt.userChoice;
+        if (outcome === "accepted") {
+          setDeferredPrompt(null);
+          setShowBanner(false);
+        }
+        return;
+      } catch {}
     }
+    if (isIos && !isStandalone) {
+      setShowIosGuide(true);
+    } else if (!isStandalone) {
+      setShowAndroidGuide(true);
+    }
+  };
+
+  const copyAppUrl = async () => {
+    try {
+      const url = typeof window !== "undefined" ? `${window.location.origin}/dashboard` : "";
+      if (url && navigator.clipboard) {
+        await navigator.clipboard.writeText(url);
+        setCopiedLink(true);
+        setTimeout(() => setCopiedLink(false), 2000);
+      }
+    } catch {}
   };
 
   const dismissBanner = () => {
@@ -112,7 +137,7 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
   return (
     <PwaContext.Provider
       value={{
-        isInstallable: Boolean(deferredPrompt) || (isIos && !isStandalone),
+        isInstallable: !isStandalone,
         isStandalone,
         promptInstall,
       }}
@@ -208,6 +233,72 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
             >
               Got it
             </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Android / Fallback Browser Installation Guide Modal */}
+      {showAndroidGuide && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="w-full max-w-sm rounded-3xl bg-background p-6 shadow-2xl border border-border">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+                <h3 className="font-bold text-foreground text-base">Install RenDesk App</h3>
+              </div>
+              <button onClick={() => setShowAndroidGuide(false)} className="text-muted-foreground hover:text-foreground">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground leading-relaxed">
+              If Chrome did not pop up the automatic install prompt on this phone, install it in 3 quick taps:
+            </p>
+            <div className="mt-4 space-y-2.5 text-xs">
+              <div className="flex items-center gap-3 rounded-xl border border-border p-3 bg-muted/30">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <ExternalLink className="h-4 w-4" />
+                </div>
+                <span>
+                  1. Opened from WhatsApp or Gmail? Tap <strong>⋮</strong> (top-right) and choose <strong>Open in Chrome</strong> first.
+                </span>
+              </div>
+              <div className="flex items-center gap-3 rounded-xl border border-border p-3 bg-muted/30">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <MoreVertical className="h-4 w-4" />
+                </div>
+                <span>
+                  2. In Chrome, tap <strong>⋮</strong> (top-right menu) and choose <strong>Add to Home screen</strong> or <strong>Install app</strong>.
+                </span>
+              </div>
+              <div className="flex items-center gap-3 rounded-xl border border-border p-3 bg-muted/30">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">
+                  <CheckCircle className="h-4 w-4" />
+                </div>
+                <span>
+                  3. Tap <strong>Install</strong> (or <strong>Add</strong>) to place RenDesk on your Home Screen.
+                </span>
+              </div>
+            </div>
+            <div className="mt-5 flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="flex-1 rounded-xl text-xs font-semibold gap-1.5"
+                onClick={copyAppUrl}
+              >
+                {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedLink ? "Link Copied" : "Copy Link"}
+              </Button>
+              <Button
+                type="button"
+                className="flex-1 rounded-xl text-xs font-semibold"
+                onClick={() => setShowAndroidGuide(false)}
+              >
+                Got it
+              </Button>
+            </div>
           </div>
         </div>
       )}
