@@ -1083,36 +1083,37 @@ export function renderExperienceLetterHtml(payload: ExperienceLetterPayload): st
 <title>GVK Experience Letter — ${empName}</title>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
+@page{size:A4 portrait;margin:0;}
 *{margin:0;padding:0;box-sizing:border-box;}
-body{font-family:'Poppins',sans-serif;background:#e2e8f0;margin:0;padding:20px 0;color:#1e293b;}
-.page{width:794px;height:1123px;background:white;margin:0 auto;padding:34px 44px 70px 44px;position:relative;overflow:hidden;}
+body{font-family:'Poppins',sans-serif;background:#e2e8f0;margin:0;padding:20px 0;color:#1e293b;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+.page{width:794px;height:1123px;background:white;margin:0 auto;padding:28px 42px 58px 42px;position:relative;overflow:hidden;}
 .watermark{position:absolute;top:52%;left:50%;transform:translate(-50%,-50%);width:390px;opacity:0.05;z-index:0;}
-.header{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0f172a;padding-bottom:14px;position:relative;z-index:2;}
+.header{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0f172a;padding-bottom:12px;position:relative;z-index:2;}
 .logo-section{display:flex;align-items:center;gap:14px;}
-.logo-box{width:58px;}
-.logo-text{width:280px;}
+.logo-box{width:56px;}
+.logo-text{width:270px;}
 .company-details{text-align:right;font-size:11.5px;line-height:1.55;color:#475569;}
-.meta-row{display:flex;justify-content:space-between;align-items:center;margin-top:20px;font-size:12.5px;color:#334155;position:relative;z-index:2;}
-.title{text-align:center;margin:28px 0 22px 0;position:relative;z-index:2;}
-.title h1{font-size:26px;font-weight:700;color:#0f172a;letter-spacing:0.6px;text-transform:uppercase;}
-.title p{margin-top:4px;font-size:12.5px;font-weight:600;letter-spacing:1.6px;color:#020b2c;text-transform:uppercase;}
+.meta-row{display:flex;justify-content:space-between;align-items:center;margin-top:16px;font-size:12.5px;color:#334155;position:relative;z-index:2;}
+.title{text-align:center;margin:18px 0 14px 0;position:relative;z-index:2;}
+.title h1{font-size:25px;font-weight:700;color:#0f172a;letter-spacing:0.6px;text-transform:uppercase;}
+.title p{margin-top:3px;font-size:12px;font-weight:600;letter-spacing:1.6px;color:#020b2c;text-transform:uppercase;}
 .content{position:relative;z-index:2;}
-.content p{font-size:13.5px;line-height:1.9;margin-bottom:16px;text-align:justify;}
+.content p{font-size:13px;line-height:1.72;margin-bottom:12px;text-align:justify;}
 .highlight{font-weight:600;color:#0f172a;}
-.details-table{width:100%;border-collapse:collapse;margin:18px 0 20px 0;}
-.details-table td{border:1px solid #cbd5e1;padding:9px 12px;font-size:12.5px;}
+.details-table{width:100%;border-collapse:collapse;margin:14px 0 16px 0;}
+.details-table td{border:1px solid #cbd5e1;padding:7.5px 11px;font-size:12px;}
 .details-table td.lbl{width:24%;font-weight:600;background:#f8fafc;color:#0f172a;}
 .details-table td.val{width:26%;color:#1e293b;}
-.verified-card{margin-top:26px;border:1.5px solid #10b981;background:#ecfdf5;border-radius:12px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:16px;position:relative;z-index:2;}
-.verified-left h4{font-size:12.5px;font-weight:700;color:#065f46;text-transform:uppercase;letter-spacing:0.5px;}
+.verified-card{margin-top:16px;border:1.5px solid #10b981;background:#ecfdf5;border-radius:12px;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;gap:16px;position:relative;z-index:2;}
+.verified-left h4{font-size:12px;font-weight:700;color:#065f46;text-transform:uppercase;letter-spacing:0.5px;}
 .verified-left p{font-size:11.5px;color:#047857;margin-top:3px;line-height:1.5;}
-.verified-stamp{border:2px solid #059669;color:#065f46;background:white;border-radius:8px;padding:8px 12px;text-align:center;font-size:10.5px;font-weight:700;letter-spacing:0.4px;shrink:0;}
-.sign-block{margin-top:34px;display:flex;justify-content:space-between;align-items:flex-end;position:relative;z-index:2;}
-.sign-left{font-size:12.5px;color:#334155;line-height:1.65;}
+.verified-stamp{border:2px solid #059669;color:#065f46;background:white;border-radius:8px;padding:8px 12px;text-align:center;font-size:10.5px;font-weight:700;letter-spacing:0.4px;flex-shrink:0;}
+.sign-block{margin-top:20px;display:flex;justify-content:space-between;align-items:flex-end;position:relative;z-index:2;}
+.sign-left{font-size:12px;color:#334155;line-height:1.6;}
 .sign-left strong{color:#0f172a;}
 .sign-right{text-align:right;font-size:11.5px;color:#475569;}
-.footer{position:absolute;bottom:20px;left:44px;right:44px;display:flex;justify-content:space-between;border-top:1px solid #cbd5e1;padding-top:8px;font-size:11px;color:#64748b;background:white;z-index:2;}
-@media print{body{background:white;padding:0;}.page{margin:0;}}
+.footer{position:absolute;bottom:18px;left:42px;right:42px;display:flex;justify-content:space-between;border-top:1px solid #cbd5e1;padding-top:8px;font-size:10.5px;color:#64748b;background:white;z-index:2;}
+@media print{body{background:white;padding:0;margin:0;}.page{margin:0;}}
 </style>
 </head>
 <body>
