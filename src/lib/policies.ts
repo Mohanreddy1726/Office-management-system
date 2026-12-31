@@ -160,8 +160,8 @@ export interface EmployeeLeaveSummary {
 }
 
 /**
- * Computes Emergency Leave monthly accrual (1 leave earned every month),
- * leaves used this year, and total leaves remaining for an employee.
+ * Computes Emergency Leave summary from attendance-confirmed leave allocations
+ * (starts at 0 and increments by +1 per employee whenever monthly attendance confirmation completes).
  */
 export function computeEmployeeLeaveSummary(
   employeeId: string,
@@ -180,21 +180,8 @@ export function computeEmployeeLeaveSummary(
   }
 
   const year = todayIso.slice(0, 4);
-  const currentMonth = Number(todayIso.slice(5, 7)) || 1;
   const currentPeriod = todayIso.slice(0, 7);
 
-  let monthsEarned = currentMonth;
-  if (joiningDate && /^\d{4}-\d{2}-\d{2}/.test(joiningDate)) {
-    const joinYear = Number(joiningDate.slice(0, 4));
-    const joinMonth = Number(joiningDate.slice(5, 7)) || 1;
-    if (joinYear > Number(year)) {
-      monthsEarned = 0;
-    } else if (joinYear === Number(year)) {
-      monthsEarned = Math.max(1, currentMonth - joinMonth + 1);
-    }
-  }
-
-  const leavesEarned = monthsEarned;
   const myYearLeaves = leaves.filter(
     (l) =>
       l.employeeId === employeeId &&
@@ -203,7 +190,7 @@ export function computeEmployeeLeaveSummary(
       l.startDate.startsWith(year)
   );
 
-  const leavesUsed = myYearLeaves
+  const approvedUsedInYear = myYearLeaves
     .filter((l) => l.status === "Approved")
     .reduce((sum, l) => sum + (Number(l.days) || 1), 0);
 
@@ -211,11 +198,21 @@ export function computeEmployeeLeaveSummary(
     .filter((l) => l.status !== "Rejected" && l.startDate.startsWith(currentPeriod))
     .reduce((sum, l) => sum + (Number(l.days) || 1), 0);
 
-  const totalRemaining = Math.max(0, leavesEarned - leavesUsed);
-  const availableThisMonth = Math.max(0, 1 - usedThisMonth);
+  // Strict confirmation-based allocation: starts at 0 until Attendance Confirmation grants +1 for the month
+  const leavesEarned = Math.max(0, Number(balances?.["Emergency Leave Earned"] ?? 0));
+  const leavesUsed =
+    balances?.["Emergency Leave Used"] !== undefined
+      ? Math.max(0, Number(balances["Emergency Leave Used"]))
+      : approvedUsedInYear;
+  const totalRemaining =
+    balances?.["Emergency Leave"] !== undefined
+      ? Math.max(0, Number(balances["Emergency Leave"]))
+      : Math.max(0, leavesEarned - leavesUsed);
+  const availableThisMonth = Math.min(Math.max(0, 1 - usedThisMonth), totalRemaining);
+
   const compOffRemaining = balances?.["Comp-Off"] ?? 0;
   const compOffUsed = balances?.["Comp-Off Used"] ?? 0;
-  const compOffEarned = balances?.["Comp-Off Earned"] ?? (compOffRemaining + compOffUsed);
+  const compOffEarned = balances?.["Comp-Off Earned"] ?? compOffRemaining + compOffUsed;
 
   return {
     year,

@@ -126,9 +126,11 @@ export default function LeavePage() {
     }
   }, []);
 
-  // Current user's balance & monthly accrual summary (1 leave earned every month)
+  // Current user's balance & monthly accrual summary (allocated on attendance confirmation)
   const myBalances = data.leaveBalances[uid] ?? {
-    "Emergency Leave": 1,
+    "Emergency Leave": 0,
+    "Emergency Leave Earned": 0,
+    "Emergency Leave Used": 0,
     "Comp-Off": 0,
   };
 
@@ -361,13 +363,13 @@ export default function LeavePage() {
           <KpiCard
             label="Emergency Leave"
             value={`${myLeaveSummary.availableThisMonth} / 1 Month`}
-            hint="1 leave earned every month"
+            hint="Allocated on attendance confirm"
             icon={<AlertTriangle className="h-4 w-4 text-amber-500" />}
           />
           <KpiCard
             label="Leaves Earned"
-            value={`${myLeaveSummary.leavesEarned} Days`}
-            hint={`Accrued in ${myLeaveSummary.year} (1/mo)`}
+            value={`${myLeaveSummary.leavesEarned} ${myLeaveSummary.leavesEarned === 1 ? "Day" : "Days"}`}
+            hint="Added after confirmation (+1/mo)"
             icon={<CalendarDays className="h-4 w-4 text-blue-600" />}
           />
           <KpiCard
@@ -836,7 +838,7 @@ export default function LeavePage() {
               <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
                 <div className="mb-4">
                   <h3 className="font-semibold text-foreground text-sm">Your Emergency Leave Summary ({myLeaveSummary.year})</h3>
-                  <p className="text-xs text-muted-foreground">1 Emergency Leave earned every month · No carry-forward permitted.</p>
+                  <p className="text-xs text-muted-foreground">Starts at 0 · +1 leave allocated upon monthly attendance confirmation.</p>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -867,7 +869,7 @@ export default function LeavePage() {
                   <div className="flex items-center justify-between">
                     <div>
                       <h3 className="font-semibold text-foreground text-sm">Team Quota Matrix</h3>
-                      <p className="text-xs text-muted-foreground">Monthly accrual (1/mo), leaves used, and remaining balances.</p>
+                      <p className="text-xs text-muted-foreground">Confirmation-allocated balance (+1 on confirm), used, and remaining.</p>
                     </div>
                   </div>
 

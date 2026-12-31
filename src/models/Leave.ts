@@ -111,26 +111,30 @@ export interface ILeaveBalance extends Document {
   casualLeave: { total: number; used: number; remaining: number };
   sickLeave: { total: number; used: number; remaining: number };
   compOff: { total: number; used: number; remaining: number };
+  allocatedConfirmationPeriods?: string[];
+  allocatedForPeriods?: string[];
 }
 
 const LeaveBalanceSchema = new Schema<ILeaveBalance>({
   employeeId: { type: String, required: true, unique: true, index: true },
   year: { type: Number, default: new Date().getFullYear() },
   casualLeave: {
-    total: { type: Number, default: 10 },
+    total: { type: Number, default: 0 },
     used: { type: Number, default: 0 },
-    remaining: { type: Number, default: 10 },
+    remaining: { type: Number, default: 0 },
   },
   sickLeave: {
-    total: { type: Number, default: 10 },
+    total: { type: Number, default: 0 },
     used: { type: Number, default: 0 },
-    remaining: { type: Number, default: 10 },
+    remaining: { type: Number, default: 0 },
   },
   compOff: {
     total: { type: Number, default: 0 },
     used: { type: Number, default: 0 },
     remaining: { type: Number, default: 0 },
   },
+  allocatedConfirmationPeriods: { type: [String], default: [] },
+  allocatedForPeriods: { type: [String], default: [] },
 });
 
 export const LeaveBalance: Model<ILeaveBalance> =

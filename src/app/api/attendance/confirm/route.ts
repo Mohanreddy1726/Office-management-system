@@ -3,7 +3,7 @@ import { connectToDatabase } from "@/lib/db";
 import { Attendance, MonthlyAttendanceConfirmation } from "@/models/Attendance";
 import { Employee } from "@/models/Employee";
 import { Holiday } from "@/models/Holiday";
-import { LeaveRequest } from "@/models/Leave";
+import { LeaveRequest, LeaveBalance } from "@/models/Leave";
 import { AuditLog } from "@/models/AuditLog";
 import { resolveRequestActor } from "@/lib/auth";
 import { evaluateMonthlyAttendancePolicy, classifyLoginTime, computeWorkedMinutes } from "@/lib/policies";
@@ -15,6 +15,24 @@ function getCurrentIstPeriod(): string {
     return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).slice(0, 7);
   } catch {
     return new Date().toISOString().slice(0, 7);
+  }
+}
+
+function nextYearMonth(ym: string): string {
+  const [yStr, mStr] = ym.split("-");
+  const d = new Date(Date.UTC(Number(yStr) || 2026, (Number(mStr) || 1) - 1 + 1, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function formatMonthLabel(ym: string): string {
+  try {
+    return new Date(`${ym}-01T00:00:00Z`).toLocaleDateString("en-IN", {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  } catch {
+    return ym;
   }
 }
 
@@ -212,6 +230,53 @@ export async function POST(req: NextRequest) {
       { $set: { confirmation: "Confirmed" } }
     );
 
+    // Allocate +1 Emergency Leave credit once per confirmed month (for the upcoming month, e.g. Dec 2026 -> Jan 2027)
+    const benefitPeriod = nextYearMonth(period);
+    const benefitYear = Number(benefitPeriod.slice(0, 4)) || new Date().getFullYear();
+    const benefitMonthLabel = formatMonthLabel(benefitPeriod);
+
+    let existingBal = await LeaveBalance.findOne({ employeeId: targetEmployeeId });
+    if (!existingBal) {
+      existingBal = await LeaveBalance.create({
+        employeeId: targetEmployeeId,
+        year: benefitYear,
+        casualLeave: { total: 0, used: 0, remaining: 0 },
+        sickLeave: { total: 0, used: 0, remaining: 0 },
+        compOff: { total: 0, used: 0, remaining: 0 },
+        allocatedConfirmationPeriods: [],
+        allocatedForPeriods: [],
+      });
+    }
+
+    const prevYear = Number(existingBal.year || 0);
+    const prevTotal = prevYear === benefitYear ? Number(existingBal.casualLeave?.total || 0) : 0;
+    const prevUsed = prevYear === benefitYear ? Number(existingBal.casualLeave?.used || 0) : 0;
+    const nextTotal = prevTotal + 1;
+    const nextRemaining = Math.max(0, nextTotal - prevUsed);
+
+    const updatedBal = await LeaveBalance.findOneAndUpdate(
+      {
+        employeeId: targetEmployeeId,
+        allocatedConfirmationPeriods: { $ne: period },
+      },
+      {
+        $set: {
+          year: benefitYear,
+          "casualLeave.total": nextTotal,
+          "casualLeave.used": prevUsed,
+          "casualLeave.remaining": nextRemaining,
+        },
+        $addToSet: {
+          allocatedConfirmationPeriods: period,
+          allocatedForPeriods: benefitPeriod,
+        },
+      },
+      { new: true }
+    ).lean();
+
+    const leaveAllocatedNow = Boolean(updatedBal);
+    const finalBal = updatedBal || existingBal.toObject();
+
     await AuditLog.create({
       auditId: `AU-${Date.now()}`,
       user: actor.name || actor.role,
@@ -221,12 +286,23 @@ export async function POST(req: NextRequest) {
       module: "Attendance",
       record: `${emp.name} (${targetEmployeeId}) · ${period}`,
       outcome: "Success",
-      details: `Present: ${snapshot.presentDays}, Late: ${snapshot.lateDays}, Leave: ${snapshot.leaveDays}, Week Off: ${snapshot.weekOffDays}, LOP: ${snapshot.lopDays}${remarks ? ` | ${remarks}` : ""}`,
+      details: `Present: ${snapshot.presentDays}, Late: ${snapshot.lateDays}, Leave: ${snapshot.leaveDays}, Week Off: ${snapshot.weekOffDays}, LOP: ${snapshot.lopDays}${leaveAllocatedNow ? ` | +1 Leave Allocated for ${benefitMonthLabel}` : ""}${remarks ? ` | ${remarks}` : ""}`,
     }).catch(() => {});
 
     return NextResponse.json({
       success: true,
       confirmation: formatConfirmationDoc(saved),
+      leaveAllocated: {
+        allocated: leaveAllocatedNow,
+        period,
+        benefitPeriod,
+        benefitMonthLabel,
+        balance: {
+          total: Number(finalBal.casualLeave?.total ?? 0),
+          used: Number(finalBal.casualLeave?.used ?? 0),
+          remaining: Number(finalBal.casualLeave?.remaining ?? 0),
+        },
+      },
     });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });

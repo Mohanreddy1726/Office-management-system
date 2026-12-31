@@ -302,7 +302,13 @@ export default function ConfirmAttendancePage() {
         return;
       }
       const empName = data.employees.find((e) => e.id === empId)?.name || empId;
-      toast.success(`Monthly attendance confirmed for ${empName} (${monthLabel})`);
+      if (res.leaveAllocated?.allocated) {
+        toast.success(
+          `Monthly attendance confirmed for ${empName} (${monthLabel}) · +1 leave allocated for ${res.leaveAllocated.benefitMonthLabel}!`
+        );
+      } else {
+        toast.success(`Monthly attendance confirmed for ${empName} (${monthLabel})`);
+      }
       setRemarks("");
     } finally {
       setConfirmingId(null);

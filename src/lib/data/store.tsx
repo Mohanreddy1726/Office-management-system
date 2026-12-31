@@ -51,7 +51,18 @@ export interface Store {
     employeeId?: string;
     period: string;
     remarks?: string;
-  }) => Promise<{ ok: boolean; error?: string; confirmation?: MonthlyAttendanceConfirmationRecord }>;
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    confirmation?: MonthlyAttendanceConfirmationRecord;
+    leaveAllocated?: {
+      allocated: boolean;
+      period: string;
+      benefitPeriod: string;
+      benefitMonthLabel: string;
+      balance: { total: number; used: number; remaining: number };
+    };
+  }>;
   addImport: (b: Omit<ImportBatch, "id">) => void;
   addDevice: (d: Omit<BiometricDevice, "id" | "lastSync" | "status">) => void;
   addMapping: (m: Omit<BiometricMapping, "id" | "status">) => "ok" | "duplicate";
@@ -303,6 +314,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
           // Keep cached attendance across reload so Net In-Hand Salary never flickers to 0-LOP before sync; syncAttendance overwrites cleanly from MongoDB
           parsed.data.leaves = [];
+          parsed.data.leaveBalances = {};
           parsed.data.monthlyConfirmations = Array.isArray(parsed.data.monthlyConfirmations)
             ? parsed.data.monthlyConfirmations
             : [];
@@ -452,6 +464,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 };
               }
             }
+            if (resData.leaveBalances && typeof resData.leaveBalances === "object") {
+              for (const [empId, lb] of Object.entries<any>(resData.leaveBalances)) {
+                updatedBalances[empId] = {
+                  ...(updatedBalances[empId] || {}),
+                  "Emergency Leave": Number(lb?.emergencyRemaining ?? 0),
+                  "Emergency Leave Earned": Number(lb?.emergencyTotal ?? 0),
+                  "Emergency Leave Used": Number(lb?.emergencyUsed ?? 0),
+                };
+              }
+            }
             if (resData.balance?.employeeId) {
               const b = resData.balance;
               const coTotal = Number(b.compOff?.total ?? 0);
@@ -460,7 +482,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               updatedCompOffBalances[b.employeeId] = { total: coTotal, used: coUsed, remaining: coRem };
               updatedBalances[b.employeeId] = {
                 ...(updatedBalances[b.employeeId] || {}),
-                "Emergency Leave": b.casualLeave?.remaining ?? 10,
+                "Emergency Leave": Number(b.casualLeave?.remaining ?? 0),
+                "Emergency Leave Earned": Number(b.casualLeave?.total ?? 0),
+                "Emergency Leave Used": Number(b.casualLeave?.used ?? 0),
                 "Comp-Off": coRem,
                 "Comp-Off Earned": coTotal,
                 "Comp-Off Used": coUsed,
@@ -1163,12 +1187,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             return { ok: false, error: resData?.error || "Failed to confirm attendance." };
           }
           const savedConf = resData.confirmation as MonthlyAttendanceConfirmationRecord;
+          const leaveAllocated = resData.leaveAllocated;
           setData((d) => {
             const rest = (d.monthlyConfirmations || []).filter(
               (c) => !(c.employeeId === savedConf.employeeId && c.period === savedConf.period)
             );
+            const nextBalances = { ...d.leaveBalances };
+            if (leaveAllocated?.balance) {
+              nextBalances[savedConf.employeeId] = {
+                ...(nextBalances[savedConf.employeeId] || {}),
+                "Emergency Leave": Number(leaveAllocated.balance.remaining ?? 0),
+                "Emergency Leave Earned": Number(leaveAllocated.balance.total ?? 0),
+                "Emergency Leave Used": Number(leaveAllocated.balance.used ?? 0),
+              };
+            }
             return {
               ...d,
+              leaveBalances: nextBalances,
               monthlyConfirmations: [savedConf, ...rest],
               attendance: d.attendance.map((a) =>
                 a.employeeId === savedConf.employeeId &&
@@ -1179,6 +1214,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               ),
             };
           });
+          fetchLeavesAsync(true).catch(() => {});
           audit({
             user: session ? nameOf(data, session.userId) : "Admin",
             action: "Confirmed Monthly Attendance",
@@ -1186,7 +1222,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             record: `${savedConf.employeeName || savedConf.employeeId} (${savedConf.period})`,
             outcome: "Success",
           });
-          return { ok: true, confirmation: savedConf };
+          return { ok: true, confirmation: savedConf, leaveAllocated };
         } catch (err: any) {
           return { ok: false, error: err?.message || "Network error confirming attendance." };
         }

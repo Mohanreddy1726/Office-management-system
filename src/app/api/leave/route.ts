@@ -136,15 +136,36 @@ export async function GET(req: NextRequest) {
       const balQuery = isEmployee && currentEmpId ? { employeeId: currentEmpId } : {};
       const allBalances = await LeaveBalance.find(balQuery).lean();
       const compOffBalances: Record<string, { total: number; used: number; remaining: number }> = {};
+      const leaveBalances: Record<
+        string,
+        {
+          emergencyTotal: number;
+          emergencyUsed: number;
+          emergencyRemaining: number;
+          allocatedConfirmationPeriods: string[];
+          allocatedForPeriods: string[];
+        }
+      > = {};
       for (const b of allBalances as any[]) {
         compOffBalances[b.employeeId] = {
           total: b.compOff?.total ?? 0,
           used: b.compOff?.used ?? 0,
           remaining: b.compOff?.remaining ?? 0,
         };
+        leaveBalances[b.employeeId] = {
+          emergencyTotal: b.casualLeave?.total ?? 0,
+          emergencyUsed: b.casualLeave?.used ?? 0,
+          emergencyRemaining: b.casualLeave?.remaining ?? 0,
+          allocatedConfirmationPeriods: Array.isArray(b.allocatedConfirmationPeriods)
+            ? b.allocatedConfirmationPeriods
+            : [],
+          allocatedForPeriods: Array.isArray(b.allocatedForPeriods)
+            ? b.allocatedForPeriods
+            : [],
+        };
       }
 
-      return NextResponse.json({ success: true, requests, balance, compOffBalances });
+      return NextResponse.json({ success: true, requests, balance, compOffBalances, leaveBalances });
     } else {
       const store = getMockStore();
       let reqs = store.leaves;
@@ -453,7 +474,7 @@ export async function PATCH(req: NextRequest) {
             }
             const key = leave.leaveType === "Comp-Off" ? "compOff" : "casualLeave";
             if (bal[key]) {
-              const defaultTotal = key === "compOff" ? 0 : 10;
+              const defaultTotal = 0;
               bal[key].used = (bal[key].used || 0) + (leave.daysCount || leave.days || 1);
               bal[key].remaining = Math.max(0, (bal[key].total ?? defaultTotal) - bal[key].used);
               await bal.save();

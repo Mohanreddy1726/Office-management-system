@@ -2195,7 +2195,7 @@ function EmployeeDashboard({ me }: { me: any }) {
               </Button>
             )}
             <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground text-center">
-              1 leave earned/month · No carry-forward · Apply ≥1 day in advance
+              Starts at 0 · +1 leave allocated after monthly attendance confirmation
             </p>
           </CardContent>
         </Card>
